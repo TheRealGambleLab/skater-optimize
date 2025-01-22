@@ -1,1 +1,1 @@
-from run import optimizeGene
+from .run import optimizeGene
