@@ -49,7 +49,7 @@ def optimizeGene(config_path:Path,gene_name:str,run_name:int) -> OptimizerSoluti
 
 	# Create output plots
 	if config['output']['converge_plot'] or config['output']['fit_plot']:
-		from optimize.plot import evolutionPlot, combinedPlot, plot_config
+		from optimizeSkater.plot import evolutionPlot, combinedPlot, plot_config
 
 		plot_path = out_dir/f"{gene_name}{run_name}"
 		plot_path.mkdir(parents=True,exist_ok=True)
@@ -63,7 +63,7 @@ def optimizeGene(config_path:Path,gene_name:str,run_name:int) -> OptimizerSoluti
 		# Create model of final coverage
 		if config['output']['fit_plot']:
 			from formats import Gene
-			from optimize.gene import modelCoverage
+			from optimizeSkater.gene import modelCoverage
 			with open(temp_dir/f"{gene_name}.gene",'rb') as fb:
 				gene:Gene = pickle.load(fb)
 			model = modelCoverage(gene,np.array(config['experimental']['beta']),np.array(config['experimental']['gamma']),solution.parameters,Path(config['files']['function_directory']),zero_minus=config['initialize']['zero_minus'],unreleased=config['initialize']['unreleased'])

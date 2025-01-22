@@ -2,7 +2,7 @@ import logging
 import argparse
 from pathlib import Path
 
-from src.optimize import optimizeGene
+from src.optimizeSkater import optimizeGene
 
 def main():
 	parser = argparse.ArgumentParser()
