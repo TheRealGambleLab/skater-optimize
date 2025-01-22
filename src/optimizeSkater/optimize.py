@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Callable
 from functools import partial
 
-from formats import Bounds, GeneProp, OptimizerPopulation, OptimizerSolution
+from formats import Bounds, OptimizerPopulation, OptimizerSolution
 
 from .core import rss
 from .gene import Gene
@@ -98,7 +98,7 @@ def initialize(gene:Gene,config:dict) -> tuple[np.ndarray,Callable[[np.ndarray],
 
 	return bounds,zeroCheck,local_rss
 
-def initialize_optimization_properties(config:dict,gene_path:Path) -> tuple[GeneProp,np.ndarray,Callable[[np.ndarray],bool],Callable[[np.ndarray],float]]:
+def initialize_optimization_properties(config:dict,gene_path:Path) -> tuple[OptimizerSolution,np.ndarray,Callable[[np.ndarray],bool],Callable[[np.ndarray],float]]:
 	logger = logging.getLogger('__main__')
 
 	logger.debug('initialized')
@@ -118,13 +118,12 @@ def initialize_optimization_properties(config:dict,gene_path:Path) -> tuple[Gene
 	else:
 		tss = gene.stop
 		tes = [gene.stop - x for x in gene.txend]
-		introns = [(gene.stop-x[0],gene.stop-x[1]) for x in gene.introns]
+		introns = [(gene.stop-x[1],gene.stop-x[0]) for x in gene.introns]
 	downstream = gene.bonus
-	gene_prop = GeneProp(gene.name,gene.chr,gene.strand,tss,introns,tes,downstream)
-
+	gene_prop = OptimizerSolution(gene.name,gene.chr,gene.strand,tss,tes,downstream,introns,-1,0,np.nan,'',np.array([]))
 	return gene_prop,bounds,zeroCheck,local_rss
 
-def optimize(optimizer_population_path:Path,gene_prop:GeneProp,bounds:np.ndarray,zeroCheck:Callable[[np.ndarray],bool],local_rss:Callable[[np.ndarray],float],config:dict)  -> tuple[OptimizerSolution,ParameterEvolution]:
+def optimize(optimizer_population_path:Path,gene_prop:OptimizerSolution,bounds:np.ndarray,zeroCheck:Callable[[np.ndarray],bool],local_rss:Callable[[np.ndarray],float],config:dict)  -> tuple[OptimizerSolution,ParameterEvolution]:
 	logger = logging.getLogger('__main__')
 	
 	# Check if previous round concluded
@@ -228,8 +227,12 @@ def optimize(optimizer_population_path:Path,gene_prop:GeneProp,bounds:np.ndarray
 	status = convergeStatus(parameters_sorted,config['optimizer']['param_converge_threshold'])
 
 	# Return optimization
-	solution = OptimizerSolution(gene_prop.gene,gene_prop.chrom,gene_prop.strand,gene_prop.tss,gene_prop.tes,gene_prop.downstream,gene_prop.introns,seed,i,scores_sorted[0],status,parameters_sorted[0])
+	gene_prop.gen = i
+	gene_prop.seed = seed
+	gene_prop.status = status
+	gene_prop.scores = scores_sorted[0]
+	gene_prop.parameters = parameters_sorted[0]
 	if not config['optimizer']['track_evolution']:
 		parameter_tracker = ParameterEvolution(parameters_sorted,config['experimental']['times'],scores_sorted)
 
-	return solution, parameter_tracker
+	return gene_prop, parameter_tracker
