@@ -24,4 +24,4 @@ build-backend = "pdm.backend"
 distribution = false
 
 [tool.uv.sources]
-formats = {path = "../skater-formats"}
+formats = {path = "../skater-formats", editable = true}
