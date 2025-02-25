@@ -17,7 +17,7 @@ class EventProperties:
 	v:np.ndarray # array of splicing/cleavage rates
 	critNT:np.ndarray # critical nucleotides for event
 	nt:np.ndarray # nucleotides used in event
-	basic_fun:tuple[Callable[[np.ndarray],np.ndarray],Callable[[np.ndarray],np.ndarray],Callable[[np.ndarray,np.ndarray],np.ndarray]]
+	basic_fun:tuple[Callable[[np.ndarray],np.ndarray],Callable[[np.ndarray],np.ndarray],Callable[[np.ndarray,np.ndarray,np.ndarray],np.ndarray]]
 	generator:list[Callable[[float,float,np.ndarray,np.ndarray,np.ndarray,np.ndarray,np.ndarray,np.ndarray,np.ndarray,np.ndarray,np.ndarray],Generator[tuple[np.ndarray,np.ndarray],None,None]]]
 
 @njit(cache = True)
@@ -44,7 +44,7 @@ def event(Gs:float,G:float,vn:np.ndarray,localV:np.ndarray,polRate:np.ndarray,ti
 	critTau = getTau(polRate,timepoints,critNT)
 	vi = basicFun[0](localV)
 	delta = basicFun[1](critTau)
-	dr = basicFun[2](localV,critTau)
+	dr = basicFun[2](localV,vi,critTau)
 
 	# Calculate Score
 	cov = [[] for _ in range(len(timepoints))]
