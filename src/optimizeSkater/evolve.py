@@ -8,7 +8,7 @@ from importlib import import_module
 
 from formats import Bounds
 
-def getBounds(b:Bounds,n_introns:int,n_txend:int,n_times:int,min_gamma:float=-1.0) -> np.ndarray:
+def getBounds(b:Bounds,n_introns:int,n_txend:int,n_times:int) -> np.ndarray:
 	"""
 	getBounds generates an array of bounds for optimizer
 
@@ -24,10 +24,8 @@ def getBounds(b:Bounds,n_introns:int,n_txend:int,n_times:int,min_gamma:float=-1.
 	vBounds = [b.splice for _ in range(n_introns)]+[b.cleave for _ in range(n_txend)]
 
 	polBounds = [b.elongation for _ in range(n_times-2)]
-	if min_gamma>0: alpha = [(b.alpha[0],min_gamma)]
-	else: alpha = [b.alpha]
 	contamination = [b.contamination,b.contamination] # C, K
-	bounds = G_bounds+vspawndrb+vBounds+polBounds+alpha+contamination
+	bounds = G_bounds+vspawndrb+vBounds+polBounds+contamination
 	return np.array(bounds)
 
 

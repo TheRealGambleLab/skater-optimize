@@ -3,6 +3,7 @@ import logging
 import numpy as np
 import multiprocessing as mp
 
+from typing import cast
 from pathlib import Path
 from typing import Callable
 from functools import partial
@@ -31,25 +32,25 @@ class ParameterEvolution:
 		self.Gb = [np.copy(parameters[:,1])]
 		self.vn = [np.copy(parameters[:,2])]
 		self.vb = [np.copy(parameters[:,3])]
-		self.v = [np.copy(parameters[:,4:-1*(len(times)+1)])]
-		self.pol = [np.copy(parameters[:,-1*(len(times)+1):-3])]
-		self.a = [np.copy(parameters[:,-3])]
+		self.v = [np.copy(parameters[:,4:-1*len(times)])]
+		self.pol = [np.copy(parameters[:,-1*len(times):-2])]
 		self.k = [np.copy(parameters[:,-2])]
 		self.c = [np.copy(parameters[:,-1])]
 	
 	def addGen(self,parameters,generation,scores):
 		n_population = len(parameters)
-		self.gen.append(np.zeros(n_population)+generation)
-		self.scores.append(np.copy(scores))
-		self.Gs.append(np.copy(parameters[:,0]))
-		self.Gb.append(np.copy(parameters[:,1]))
-		self.vn.append(np.copy(parameters[:,2]))
-		self.vb.append(np.copy(parameters[:,3]))
-		self.v.append(np.copy(parameters[:,4:-1*(len(self.times)+1)]))
-		self.pol.append(np.copy(parameters[:,-1*(len(self.times)+1):-3]))
-		self.a.append(np.copy(parameters[:,-3]))
-		self.k.append(np.copy(parameters[:,-2]))
-		self.c.append(np.copy(parameters[:,-1]))
+		if type(self.gen) == list and type(self.scores) == list and type(self.Gs) == list and type(self.Gb) == list and type(self.vn) == list and type(self.vb) == list and type(self.v) == list and type(self.pol) == list and type(self.k) == list and type(self.c) == list:
+			self.gen.append(np.zeros(n_population)+generation)
+			self.scores.append(np.copy(scores))
+			self.Gs.append(np.copy(parameters[:,0]))
+			self.Gb.append(np.copy(parameters[:,1]))
+			self.vn.append(np.copy(parameters[:,2]))
+			self.vb.append(np.copy(parameters[:,3]))
+			self.v.append(np.copy(parameters[:,4:-1*(len(self.times)+1)]))
+			self.pol.append(np.copy(parameters[:,-1*(len(self.times)+1):-2]))
+			self.k.append(np.copy(parameters[:,-2]))
+			self.c.append(np.copy(parameters[:,-1]))
+		else: raise Exception('ParameterEvolution already concatenated, cannot add generation')
 	def concat(self):
 		self.gen = np.concatenate(self.gen)
 		self.scores = np.concatenate(self.scores)
@@ -59,7 +60,6 @@ class ParameterEvolution:
 		self.vb = np.concatenate(self.vb)
 		self.v = np.concatenate(self.v)
 		self.pol = np.concatenate(self.pol)
-		self.a = np.concatenate(self.a)
 		self.k = np.concatenate(self.k)
 		self.c = np.concatenate(self.c)
 
@@ -70,7 +70,7 @@ def initialize(gene:Gene,config:dict) -> tuple[np.ndarray,Callable[[np.ndarray],
 	beta = np.array(config['experimental']['beta'])
 	time = np.array(config['experimental']['times'])
 
-	bounds = getBounds(Bounds,len(gene.introns),len(gene.txend),len(time),min(gamma))
+	bounds = getBounds(Bounds(),len(gene.introns),len(gene.txend),len(time))
 	logger.debug('loaded bounds')
 	
 	zeroCheck = getZeroChecker(gene,Path(config['files']['function_directory']))
@@ -142,7 +142,7 @@ def optimize(optimizer_population_path:Path,gene_prop:OptimizerSolution,bounds:n
 
 		# Get initial seed
 		if isinstance(config['optimizer']['seed'],int) and not isinstance(config['optimizer']['seed'],bool): seed = config['optimizer']['seed']
-		else: seed = np.random.SeedSequence().entropy
+		else: seed = cast(int,np.random.SeedSequence().entropy)
 		logger.info(f"seed:\t{seed}")
 
 		# Initalize random number generator

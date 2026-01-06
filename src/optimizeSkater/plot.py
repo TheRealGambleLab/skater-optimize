@@ -211,7 +211,7 @@ plot_config['splicing'] = False
 plot_config['scale_y_axis'] = False
 plot_config['spacing'] = 20
 
-def combinedPlot(gene:Gene,beta:np.ndarray,savename:str,config:dict,model:dict[str,Model]={}):
+def combinedPlot(gene:Gene,beta:np.ndarray,savename:str|Path,config:dict,model:dict[str,Model]={}):
 	"""
 	combinedPlot creates a bigwig like plot of coverage with modeled fits (toggleable)
 
@@ -343,7 +343,7 @@ def junctionalPlot(gene:Gene,beta:np.ndarray,savename:str,config:dict,model:dict
 		row = i // num_cols
 		col = i % num_cols
 		x = np.arange(len(values))
-		ax = axes[row, col]
+		ax = axes[row, col] # type: ignore
 		ax.bar(x, values*beta, tick_label=gene.time, label="Data",color='skyblue')
 
 		if config['model']:
@@ -367,7 +367,7 @@ def junctionalPlot(gene:Gene,beta:np.ndarray,savename:str,config:dict,model:dict
 	for i in range(num_plots, num_rows * num_cols):
 		row = i // num_cols
 		col = i % num_cols
-		fig.delaxes(axes[row, col])
+		fig.delaxes(axes[row, col])# type: ignore
 
 	plt.tight_layout()
 	plt.savefig(savename,dpi=config['dpi'])
@@ -402,7 +402,9 @@ def evolutionPlot(param:ParameterEvolution,path:Path,name:str) -> None:
 			plt.xlabel('generation')
 			plt.ylabel('log10(lambda)')
 			plt.title(f'{name} lambda {counter}')
-		plt.plot(param.gen,np.log10(param.v[:,i]),'.',label=f'v{i}',markersize=1)
+		if type(param.v) == np.ndarray:
+			plt.plot(param.gen,np.log10(param.v[:,i]),'.',label=f'v{i}',markersize=1)
+		else: raise Exception('param.v is not np.ndarray')
 	plt.legend()
 	plt.savefig(path / f'{name}_lambda_{counter}.png',dpi=100)
 	plt.close()
@@ -421,7 +423,9 @@ def evolutionPlot(param:ParameterEvolution,path:Path,name:str) -> None:
 			plt.xlabel('generation')
 			plt.ylabel('nt/min')
 			plt.title(f'{name} Elongation Rate {counter}')
-		plt.plot(param.gen,param.pol[:,i],'.',label=f'ER{i}',markersize=1)
+		if type(param.pol) == np.ndarray:
+			plt.plot(param.gen,param.pol[:,i],'.',label=f'ER{i}',markersize=1)
+		else: raise Exception('param.pol is not np.ndarray')
 	plt.legend()
 	plt.savefig(path / f'{name}_PolII_{counter}.png',dpi=100)
 	plt.close()
@@ -429,7 +433,6 @@ def evolutionPlot(param:ParameterEvolution,path:Path,name:str) -> None:
 	# Plot contamination
 	plt.figure()
 	plt.plot(param.gen,np.log10(param.c),'.',label='C',markersize=1)
-	plt.plot(param.gen,param.a,'.',label='alpha',markersize=1)
 	plt.plot(param.gen,np.log10(param.k),'.',label='K',markersize=1)
 	plt.xlabel('generation')
 	plt.ylabel('log10(C); alpha; log10(K)')

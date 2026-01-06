@@ -68,7 +68,7 @@ def optimizeGene(config_path:Path,gene_name:str,run_name:int) -> OptimizerSoluti
 				gene:Gene = pickle.load(fb)
 			model = modelCoverage(gene,np.array(config['experimental']['beta']),np.array(config['experimental']['gamma']),solution.parameters,Path(config['files']['function_directory']),zero_minus=config['initialize']['zero_minus'],unreleased=config['initialize']['unreleased'])
 
-			combinedPlot(gene,config['experimental']['beta'],plot_path/'coverage.png',plot_config,model)
+			combinedPlot(gene,config['experimental']['beta'],plot_path/'coverage.png',plot_config,{'model':model})
 			logger.debug('Coverage Plot')
 
 	logger.debug('Saved output')

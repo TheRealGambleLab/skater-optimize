@@ -39,7 +39,7 @@ def getTau(polRate:np.ndarray,times:np.ndarray,nts:np.ndarray) -> np.ndarray:
 				speedZone += 1
 	return output
 
-def event(Gs:float,G:float,vn:np.ndarray,localV:np.ndarray,polRate:np.ndarray,timepoints:np.ndarray,mature:np.ndarray,critNT:np.ndarray,nt:np.ndarray,basicFun: tuple[Callable[[np.ndarray],np.ndarray] , Callable[[np.ndarray],np.ndarray] , Callable[[np.ndarray,np.ndarray],np.ndarray]],generator:list[Callable[[float,float,np.ndarray,np.ndarray,np.ndarray,np.ndarray,np.ndarray,np.ndarray,np.ndarray,np.ndarray,np.ndarray],Generator[tuple[np.ndarray,np.ndarray],None,None]]]) -> tuple[list[np.ndarray],list[np.ndarray]]:
+def event(Gs:float,G:float,vn:np.ndarray,localV:np.ndarray,polRate:np.ndarray,timepoints:np.ndarray,mature:np.ndarray,critNT:np.ndarray,nt:np.ndarray,basicFun: tuple[Callable[[np.ndarray],np.ndarray],Callable[[np.ndarray],np.ndarray],Callable[[np.ndarray,np.ndarray,np.ndarray],np.ndarray]],generator:list[Callable[[float,float,np.ndarray,np.ndarray,np.ndarray,np.ndarray,np.ndarray,np.ndarray,np.ndarray,np.ndarray,np.ndarray],Generator[tuple[np.ndarray,np.ndarray],None,None]]]) -> tuple[list[np.ndarray],list[np.ndarray]]:
 	# Calculate parameters
 	critTau = getTau(polRate,timepoints,critNT)
 	vi = basicFun[0](localV)
@@ -65,7 +65,7 @@ def gene(var:np.ndarray,timepoints:np.ndarray,eventParameters:list[EventProperti
 	Gs = var[0]
 	Gb = var[1]
 	vn = var[2]
-	polRate = var[-1*len(timepoints)-1:-3]
+	polRate = var[-1*len(timepoints):-2]
 	
 	cov = []
 	jct = []
@@ -86,7 +86,7 @@ def rss(var:np.ndarray,timepoints:np.ndarray,eventParameters:list[EventPropertie
 	jct_weight = covParameters.jct_weight
 	
 	gamma = covParameters.gamma
-	alpha = var[-3]
+	alpha = 0.31
 
 	if not unreleased: 
 		mRNA = var[-1]
@@ -94,7 +94,8 @@ def rss(var:np.ndarray,timepoints:np.ndarray,eventParameters:list[EventPropertie
 	else:
 		mRNA = var[-1]
 		nascent = var[-2]
-	con = (gamma-alpha)/(max(gamma)-alpha)*mRNA + nascent*np.exp(-var[-1*len(timepoints)-2]*timepoints)
+		# NOTE SHOULD THIS BE USING TOTAL CLEAVAGE RATE INSTEAD OF ONLY THE FINAL ONE?
+	con = (gamma-alpha)/(max(gamma)-alpha)*mRNA + nascent*np.exp(-var[-1*len(timepoints)-1]*timepoints)
 
 	if zero_minus:
 		contamination = con
@@ -120,7 +121,7 @@ def model(var:np.ndarray,timepoints:np.ndarray,eventParameters:list[EventPropert
 	jct_weight = covParameters.jct_weight
 	
 	gamma = covParameters.gamma
-	alpha = var[-3]
+	alpha = 0.31
 
 	if not unreleased: 
 		mRNA = var[-1]

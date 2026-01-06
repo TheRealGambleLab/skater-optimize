@@ -5,6 +5,8 @@ from pathlib import Path
 from copy import deepcopy
 from importlib import import_module
 
+from formats import Gene
+
 from .core import CovProperties,EventProperties
 
 def splitIntervals(ntUsed,critPoint):
@@ -169,10 +171,10 @@ def initialize_tuple(gene,valid_nt:np.ndarray,function_dir:Path,ntstep:int=10,do
 			nt.append(int2nt['terminal'])
 		
 		# Save Event
-		eventParameters.append(EventProperties(lambdas,critNT,nt,basic_fun,generator))
+		eventParameters.append(EventProperties(lambdas,critNT,np.array(nt),basic_fun,generator))
 	return eventParameters
 
-def getCoverage(gene,beta,gamma,ntused,timepoint_weight_algorithm = '',jct_weight_algorithm = ''):
+def getCoverage(gene:Gene,beta:np.ndarray,gamma:np.ndarray,ntused:np.ndarray,timepoint_weight_algorithm:str = '',jct_weight_algorithm:str = ''):
 	"""
 	getCoverage creates a CovProperties tuple to hold coverage for gene
 
