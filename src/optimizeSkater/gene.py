@@ -32,7 +32,7 @@ def modelCoverage(gene:Gene,beta:np.ndarray,gamma:np.ndarray,parameters:np.ndarr
 
 	keys = [event.jct2coord[x] for event in gene.events for interval in event.usedIntervals for x in event.int2jct[interval]]
 
-	a,b = model(parameters,gene.time,eventParameters,covParameters,zero_minus = zero_minus,unreleased=unreleased)
+	a,b = model(parameters,gene.time,eventParameters,covParameters,beta,zero_minus = zero_minus,unreleased=unreleased)
 	jct = {}
 	for x,y in zip(b,keys):
 		jct[y] = x

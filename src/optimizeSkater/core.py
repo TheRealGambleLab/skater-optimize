@@ -16,9 +16,19 @@ class CovProperties:
 class EventProperties:
 	v:np.ndarray # array of splicing/cleavage rates
 	critNT:np.ndarray # critical nucleotides for event
-	nt:np.ndarray # nucleotides used in event
+	nt:list[np.ndarray] # nucleotides used in event
 	basic_fun:tuple[Callable[[np.ndarray],np.ndarray],Callable[[np.ndarray],np.ndarray],Callable[[np.ndarray,np.ndarray,np.ndarray],np.ndarray]]
 	generator:list[Callable[[float,float,np.ndarray,np.ndarray,np.ndarray,np.ndarray,np.ndarray,np.ndarray,np.ndarray,np.ndarray,np.ndarray],Generator[tuple[np.ndarray,np.ndarray],None,None]]]
+
+@dataclass
+class RssProperties:
+	timepoints: np.ndarray
+	eventParameters: list[EventProperties]
+	covParameters: CovProperties
+	beta:np.ndarray
+	zero_minus: bool
+	unreleased: bool
+	likelihood: bool
 
 @njit(cache = True)
 def getTau(polRate:np.ndarray,times:np.ndarray,nts:np.ndarray) -> np.ndarray:
@@ -39,7 +49,7 @@ def getTau(polRate:np.ndarray,times:np.ndarray,nts:np.ndarray) -> np.ndarray:
 				speedZone += 1
 	return output
 
-def event(Gs:float,G:float,vn:np.ndarray,localV:np.ndarray,polRate:np.ndarray,timepoints:np.ndarray,mature:np.ndarray,critNT:np.ndarray,nt:np.ndarray,basicFun: tuple[Callable[[np.ndarray],np.ndarray],Callable[[np.ndarray],np.ndarray],Callable[[np.ndarray,np.ndarray,np.ndarray],np.ndarray]],generator:list[Callable[[float,float,np.ndarray,np.ndarray,np.ndarray,np.ndarray,np.ndarray,np.ndarray,np.ndarray,np.ndarray,np.ndarray],Generator[tuple[np.ndarray,np.ndarray],None,None]]]) -> tuple[list[np.ndarray],list[np.ndarray]]:
+def event(Gs:float,G:float,vn:np.ndarray,localV:np.ndarray,polRate:np.ndarray,timepoints:np.ndarray,mature:np.ndarray,critNT:np.ndarray,nt:list[np.ndarray],basicFun: tuple[Callable[[np.ndarray],np.ndarray],Callable[[np.ndarray],np.ndarray],Callable[[np.ndarray,np.ndarray,np.ndarray],np.ndarray]],generator:list[Callable[[float,float,np.ndarray,np.ndarray,np.ndarray,np.ndarray,np.ndarray,np.ndarray,np.ndarray,np.ndarray,np.ndarray],Generator[tuple[np.ndarray,np.ndarray],None,None]]]) -> tuple[list[np.ndarray],list[np.ndarray]]:
 	# Calculate parameters
 	critTau = getTau(polRate,timepoints,critNT)
 	vi = basicFun[0](localV)
@@ -60,7 +70,7 @@ def event(Gs:float,G:float,vn:np.ndarray,localV:np.ndarray,polRate:np.ndarray,ti
 	return outCov,outJct
 
 
-def gene(var:np.ndarray,timepoints:np.ndarray,eventParameters:list[EventProperties],mature:np.ndarray) -> tuple[np.ndarray,np.ndarray]:
+def gene(var:np.ndarray,timepoints:np.ndarray,eventParameters:list[EventProperties],mature:np.ndarray,beta:np.ndarray) -> tuple[np.ndarray,np.ndarray]:
 	# Split up variables
 	Gs = var[0]
 	Gb = var[1]
@@ -74,12 +84,12 @@ def gene(var:np.ndarray,timepoints:np.ndarray,eventParameters:list[EventProperti
 		y,z = event(Gs,Gb,vn,localV,polRate,timepoints,mature,x.critNT,x.nt,x.basic_fun,x.generator)
 		cov.append(y)
 		jct.append(z)
-	outCov = np.concatenate(cov,1)
-	outJct = np.concatenate(jct,1)
+	outCov = np.concatenate(cov,1)/beta[:, np.newaxis]
+	outJct = np.concatenate(jct,1)/beta[:, np.newaxis]
 	return outCov,outJct
 
 
-def rss(var:np.ndarray,timepoints:np.ndarray,eventParameters:list[EventProperties],covParameters:CovProperties,zero_minus:bool,unreleased:bool) -> float:
+def rss(var:np.ndarray,timepoints:np.ndarray,eventParameters:list[EventProperties],covParameters:CovProperties,beta:np.ndarray,zero_minus:bool,unreleased:bool,likelihood:bool) -> float:
 	cov = covParameters.cov
 	jct = covParameters.jct
 	timepoint_weight = covParameters.timepoint_weight
@@ -107,14 +117,22 @@ def rss(var:np.ndarray,timepoints:np.ndarray,eventParameters:list[EventPropertie
 	zero_timepoint = cov[0]
 	zero_jct = jct[0]
 
-	modelCov,modelJct = gene(var,timepoints,eventParameters,mature)
+	modelCov,modelJct = gene(var,timepoints,eventParameters,mature,beta)
 	score = float(0)
+	epsilon = np.nextafter(np.float64(0),1)
 	for i in range(len(timepoints)):
-		score += timepoint_weight[i]*( np.sum((modelCov[i]-cov[i]+zero_timepoint*contamination[i])**2) + np.sum(jct_weight*(modelJct[i]-jct[i]+zero_jct*contamination[i])**2) ) 
+		if likelihood:
+			p = modelCov[i]
+			p[p==0] = epsilon
+			score -= np.sum(cov[i]* np.log(p) - p)
+			#NOTE NEED TO ADD FUNCTION TO CALCULATE AND ADD FIXED COMPONENT OF LIKELIHOOD
+		else:
+			score += timepoint_weight[i]*( np.sum((modelCov[i]-cov[i]+zero_timepoint*contamination[i])**2) + np.sum(jct_weight*(modelJct[i]-jct[i]+zero_jct*contamination[i])**2) ) 
+
 	return score
 
 
-def model(var:np.ndarray,timepoints:np.ndarray,eventParameters:list[EventProperties],covParameters:CovProperties,zero_minus:bool,unreleased:bool) -> tuple[np.ndarray,np.ndarray]:
+def model(var:np.ndarray,timepoints:np.ndarray,eventParameters:list[EventProperties],covParameters:CovProperties,beta:np.ndarray,zero_minus:bool,unreleased:bool) -> tuple[np.ndarray,np.ndarray]:
 	cov = covParameters.cov
 	jct = covParameters.jct
 	timepoint_weight = covParameters.timepoint_weight
@@ -141,7 +159,7 @@ def model(var:np.ndarray,timepoints:np.ndarray,eventParameters:list[EventPropert
 	zero_timepoint = cov[0]
 	zero_jct = jct[0]
 
-	modelCov,modelJct = gene(var,timepoints,eventParameters,mature)
+	modelCov,modelJct = gene(var,timepoints,eventParameters,mature,beta)
 
 	if zero_minus:
 		for i in range(len(timepoints)):

@@ -230,9 +230,9 @@ def combinedPlot(gene:Gene,beta:np.ndarray,savename:str|Path,config:dict,model:d
 	data = {}
 	for i in range(num_timepoints):
 		if config['normalize']:
-			data[i] = gene.cov[i+1][::config['spacing']]*beta[i+1] - gene.cov[0][::config['spacing']]*beta[0]*contamination[i+1]
+			data[i] = gene.cov[i+1][::config['spacing']] - gene.cov[0][::config['spacing']]*beta[0]*contamination[i+1]
 		else:
-			data[i] = gene.cov[i][::config['spacing']]*beta[i]
+			data[i] = gene.cov[i][::config['spacing']]
 
 	# Create separate subplots for each timepoint
 	if config['gene_label']:
@@ -377,12 +377,13 @@ def evolutionPlot(param:ParameterEvolution,path:Path,name:str) -> None:
 	param.concat()
 	# Plot G, vn, vb
 	plt.figure()
-	plt.plot(param.gen,np.log10(param.Gs)-2,'.',label='Gs',markersize=1)
-	plt.plot(param.gen,np.log10(param.Gb)-2,'.',label='Gb',markersize=1)
-	plt.plot(param.gen,np.log10(param.vn),'.',label='vn',markersize=1)
-	plt.plot(param.gen,np.log10(param.vb),'.',label='vb',markersize=1)
+	plt.plot(param.gen,param.Gs,'.',label='Gs',markersize=1)
+	plt.plot(param.gen,param.Gb,'.',label='Gb',markersize=1)
+	plt.plot(param.gen,param.vn,'.',label='vn',markersize=1)
+	plt.plot(param.gen,param.vb,'.',label='vb',markersize=1)
+	plt.yscale('log')
 	plt.xlabel('generation')
-	plt.ylabel('log10(v); log10(G)-2')
+	plt.ylabel('Spawn and G')
 	plt.legend()
 	plt.title(name+' init')
 	plt.savefig(path / f'{name}_init.png',dpi=100)
@@ -400,11 +401,12 @@ def evolutionPlot(param:ParameterEvolution,path:Path,name:str) -> None:
 			counter += 1
 			plt.figure()
 			plt.xlabel('generation')
-			plt.ylabel('log10(lambda)')
+			plt.ylabel('lambda')
 			plt.title(f'{name} lambda {counter}')
 		if type(param.v) == np.ndarray:
-			plt.plot(param.gen,np.log10(param.v[:,i]),'.',label=f'v{i}',markersize=1)
+			plt.plot(param.gen,param.v[:,i],'.',label=f'v{i}',markersize=1)
 		else: raise Exception('param.v is not np.ndarray')
+	plt.yscale('log')
 	plt.legend()
 	plt.savefig(path / f'{name}_lambda_{counter}.png',dpi=100)
 	plt.close()
@@ -432,10 +434,11 @@ def evolutionPlot(param:ParameterEvolution,path:Path,name:str) -> None:
 	
 	# Plot contamination
 	plt.figure()
-	plt.plot(param.gen,np.log10(param.c),'.',label='C',markersize=1)
-	plt.plot(param.gen,np.log10(param.k),'.',label='K',markersize=1)
+	plt.plot(param.gen,param.c,'.',label='C',markersize=1)
+	#plt.plot(param.gen,param.k,'.',label='K',markersize=1)
+	plt.yscale('log')
 	plt.xlabel('generation')
-	plt.ylabel('log10(C); alpha; log10(K)')
+	plt.ylabel('Contamination')
 	plt.legend()
 	plt.title(name+' contamination')
 	plt.savefig(path / f'{name}_contamination.png',dpi=100)
@@ -443,10 +446,11 @@ def evolutionPlot(param:ParameterEvolution,path:Path,name:str) -> None:
 
 	# Plot RSS scores
 	plt.figure()
-	plt.ylim(np.log10(min(param.scores)-1),np.log10(min(param.scores[param.gen == 0]+1)))
-	plt.plot(param.gen,np.log10(param.scores),'.',markersize=1)
+	plt.ylim(min(param.scores)-1,min(param.scores[param.gen == 0]+1))
+	plt.plot(param.gen,param.scores,'.',markersize=1)
 	plt.xlabel('generation')
-	plt.ylabel('log10(RSS)')
+	plt.ylabel('RSS')
+	plt.yscale('log')
 	plt.title(name+' RSS')
 	plt.savefig(path / f'{name}_rss.png',dpi=100)
 	plt.close()

@@ -107,7 +107,7 @@ def checkNT(gene,beta,window_size,mask):
 		output[i] = -1
 	return output > 0
 
-def initialize_tuple(gene,valid_nt:np.ndarray,function_dir:Path,ntstep:int=10,downstream:bool=True) -> list[EventProperties]:
+def initialize_tuple(gene:Gene,valid_nt:np.ndarray,function_dir:Path,ntstep:int=10,downstream:bool=True) -> list[EventProperties]:
 	"""
 	Creates event tuple and used_invervals
 
@@ -171,7 +171,7 @@ def initialize_tuple(gene,valid_nt:np.ndarray,function_dir:Path,ntstep:int=10,do
 			nt.append(int2nt['terminal'])
 		
 		# Save Event
-		eventParameters.append(EventProperties(lambdas,critNT,np.array(nt),basic_fun,generator))
+		eventParameters.append(EventProperties(lambdas,critNT,nt,basic_fun,generator))
 	return eventParameters
 
 def getCoverage(gene:Gene,beta:np.ndarray,gamma:np.ndarray,ntused:np.ndarray,timepoint_weight_algorithm:str = '',jct_weight_algorithm:str = ''):
@@ -189,8 +189,8 @@ def getCoverage(gene:Gene,beta:np.ndarray,gamma:np.ndarray,ntused:np.ndarray,tim
 	Returns:
 	CovProperties object
 	"""
-	cov = np.transpose(np.transpose(gene.cov[:,ntused])*beta)
-	jct = np.transpose(np.array([gene.jct[event.jct2coord[x]]*beta for event in gene.events for interval in event.usedIntervals for x in event.int2jct[interval]]))
+	cov = np.transpose(np.transpose(gene.cov[:,ntused]))
+	jct = np.transpose(np.array([gene.jct[event.jct2coord[x]] for event in gene.events for interval in event.usedIntervals for x in event.int2jct[interval]]))
 	#temp = []
 	#for event in gene.events:
 	#	for interval in event.usedIntervals:

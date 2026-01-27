@@ -7,13 +7,24 @@ from typing import cast
 from pathlib import Path
 from typing import Callable
 from functools import partial
-
 from formats import Bounds, OptimizerPopulation, OptimizerSolution
 
-from .core import rss
+from .core import rss, RssProperties
 from .gene import Gene
 from .initialize import checkNT, initialize_tuple, getCoverage
 from .evolve import getBounds, getZeroChecker,  generateGuess,  basicDiffEvo, convergeStatus
+
+_rss_properties: RssProperties | None = None
+
+def worker_init(prop:RssProperties):
+	global _rss_properties
+	_rss_properties = prop
+
+def worker_rss(parameters:np.ndarray) -> float:
+	global _rss_properties
+	if _rss_properties is None:
+		raise Exception('Worker not initialized with RssProperties')
+	return rss(parameters,_rss_properties.timepoints,_rss_properties.eventParameters,_rss_properties.covParameters,_rss_properties.beta,_rss_properties.zero_minus,_rss_properties.unreleased,_rss_properties.likelihood)
 
 class ParameterEvolution:
 	"""
@@ -46,8 +57,8 @@ class ParameterEvolution:
 			self.Gb.append(np.copy(parameters[:,1]))
 			self.vn.append(np.copy(parameters[:,2]))
 			self.vb.append(np.copy(parameters[:,3]))
-			self.v.append(np.copy(parameters[:,4:-1*(len(self.times)+1)]))
-			self.pol.append(np.copy(parameters[:,-1*(len(self.times)+1):-2]))
+			self.v.append(np.copy(parameters[:,4:-1*(len(self.times))]))
+			self.pol.append(np.copy(parameters[:,-1*(len(self.times)):-2]))
 			self.k.append(np.copy(parameters[:,-2]))
 			self.c.append(np.copy(parameters[:,-1]))
 		else: raise Exception('ParameterEvolution already concatenated, cannot add generation')
@@ -63,14 +74,14 @@ class ParameterEvolution:
 		self.k = np.concatenate(self.k)
 		self.c = np.concatenate(self.c)
 
-def initialize(gene:Gene,config:dict) -> tuple[np.ndarray,Callable[[np.ndarray],bool],Callable[[np.ndarray],float]]:
+def initialize(gene:Gene,config:dict,bound:Bounds=Bounds()) -> tuple[np.ndarray,Callable[[np.ndarray],bool],RssProperties]:
 	logger = logging.getLogger('__main__')
 	
 	gamma = np.array(config['experimental']['gamma'])
 	beta = np.array(config['experimental']['beta'])
 	time = np.array(config['experimental']['times'])
 
-	bounds = getBounds(Bounds(),len(gene.introns),len(gene.txend),len(time))
+	bounds = getBounds(bound,len(gene.introns),len(gene.txend),len(time))
 	logger.debug('loaded bounds')
 	
 	zeroCheck = getZeroChecker(gene,Path(config['files']['function_directory']))
@@ -86,19 +97,11 @@ def initialize(gene:Gene,config:dict) -> tuple[np.ndarray,Callable[[np.ndarray],
 
 	logger.debug('loaded coverage')
 	
-	# Initialize RSS
-	if config['optimizer']['parallel']:
-		global local_rss
-		def local_rss(var):
-			return rss(var,covParameters.timepoints,eventParameters,covParameters,config['initialize']['zero_minus'],config['initialize']['unreleased'])
-	else:
-		local_rss = partial(rss,timepoints=covParameters.timepoints,eventParameters=eventParameters,covParameters=covParameters,zero_minus=config['initialize']['zero_minus'],unreleased=config['initialize']['unreleased'])
-	
-	logger.debug('rss partial')
+	rss_prop = RssProperties(timepoints=covParameters.timepoints,eventParameters=eventParameters,covParameters=covParameters,beta=beta,zero_minus=config['initialize']['zero_minus'],unreleased=config['initialize']['unreleased'],likelihood=config['initialize']['likelihood_score'])
 
-	return bounds,zeroCheck,local_rss
+	return bounds,zeroCheck,rss_prop
 
-def initialize_optimization_properties(config:dict,gene_path:Path) -> tuple[OptimizerSolution,np.ndarray,Callable[[np.ndarray],bool],Callable[[np.ndarray],float]]:
+def initialize_optimization_properties(config:dict,gene_path:Path,bound:Bounds=Bounds()) -> tuple[OptimizerSolution,np.ndarray,Callable[[np.ndarray],bool],RssProperties]:
 	logger = logging.getLogger('__main__')
 
 	logger.debug('initialized')
@@ -107,7 +110,7 @@ def initialize_optimization_properties(config:dict,gene_path:Path) -> tuple[Opti
 		gene:Gene = pickle.load(fb)
 	logger.debug('loaded gene')
 
-	bounds,zeroCheck,local_rss = initialize(gene,config)
+	bounds,zeroCheck,rss_prop = initialize(gene,config,bound)
 
 	# Get save parameters
 	# NOTE: gene.txend and gene.introns are both sorted by SKaTERGene during definition, so they correctly in the order of the parameters.
@@ -121,11 +124,15 @@ def initialize_optimization_properties(config:dict,gene_path:Path) -> tuple[Opti
 		introns = [(gene.stop-x[1],gene.stop-x[0]) for x in gene.introns]
 	downstream = gene.bonus
 	gene_prop = OptimizerSolution(gene.name,gene.chr,gene.strand,tss,tes,downstream,introns,-1,0,np.nan,'',np.array([]))
-	return gene_prop,bounds,zeroCheck,local_rss
+	return gene_prop,bounds,zeroCheck,rss_prop
 
-def optimize(optimizer_population_path:Path,gene_prop:OptimizerSolution,bounds:np.ndarray,zeroCheck:Callable[[np.ndarray],bool],local_rss:Callable[[np.ndarray],float],config:dict)  -> tuple[OptimizerSolution,ParameterEvolution]:
+def optimize(optimizer_population_path:Path,gene_prop:OptimizerSolution,bounds:np.ndarray,zeroCheck:Callable[[np.ndarray],bool],rss_prop:RssProperties,config:dict)  -> tuple[OptimizerSolution,ParameterEvolution]:
 	logger = logging.getLogger('__main__')
-	
+
+	# Initialize functions
+	local_rss = partial(rss,timepoints=rss_prop.timepoints,eventParameters=rss_prop.eventParameters,covParameters=rss_prop.covParameters,beta=rss_prop.beta,zero_minus=rss_prop.zero_minus,unreleased=rss_prop.unreleased,likelihood=rss_prop.likelihood)
+	if config['optimizer']['parallel']: pool = mp.Pool(initargs=(rss_prop,),initializer=worker_init)
+
 	# Check if previous round concluded
 	try:
 		with open(optimizer_population_path,'rb') as fb:
@@ -136,7 +143,6 @@ def optimize(optimizer_population_path:Path,gene_prop:OptimizerSolution,bounds:n
 		parameters:np.ndarray = optimizer_file.parameters
 		rng:np.random.Generator = optimizer_file.rng
 		logger.debug(f"load population at gen {init_gen}")
-		if config['optimizer']['parallel']: pool = mp.Pool()
 	except (FileNotFoundError, PermissionError, TimeoutError, EOFError, pickle.UnpicklingError, ImportError, TypeError, AttributeError):
 		init_gen = 0
 
@@ -156,8 +162,7 @@ def optimize(optimizer_population_path:Path,gene_prop:OptimizerSolution,bounds:n
 		# Calculate first scores
 		scores = np.ones(len(parameters))*np.inf
 		if config['optimizer']['parallel']:
-			pool = mp.Pool()
-			for j,s in enumerate(pool.map(local_rss,parameters)):
+			for j,s in enumerate(pool.map(worker_rss,parameters)):
 				scores[j] = s
 		else:
 			for j in range(len(parameters)):
@@ -187,7 +192,7 @@ def optimize(optimizer_population_path:Path,gene_prop:OptimizerSolution,bounds:n
 		# Calculate new RSS
 		scores = np.ones(len(parameters))*np.inf
 		if config['optimizer']['parallel']:
-			for j,s in enumerate(pool.map(local_rss,parameters)):
+			for j,s in enumerate(pool.map(worker_rss,parameters)):
 				scores[j] = s
 		else:
 			for j in range(len(parameters)):
