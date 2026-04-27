@@ -4,23 +4,30 @@ import matplotlib.pyplot as plt
 
 from pathlib import Path
 from itertools import cycle
-from collections import namedtuple
+from dataclasses import dataclass
 
-from formats import Gene
+from formats import SkaterData
 
-from .gene import Model
 from .optimize import ParameterEvolution
 
 matplotlib.use('Agg')  # Set the rendering backend to 'Agg'
 
-def get_weight_intervals(introns,txend):
-	ExonWeight = namedtuple('IntervalType','start stop type')
+@dataclass
+class SegmentWeight:
+	start:int
+	stop:int
+	weight:str
+
+def get_weight_intervals(introns:list[tuple[int,int]],txend:np.ndarray|list[int]) -> list[SegmentWeight]:
 	# Get list of all intervals:
 	point_coord = [0] # Coordinate
 	point_opens = [ [] ] # Alternatively included intervals starts
 	point_closes = [ [] ] # Alternatively inclued interval ends
 	
-	for x in introns:
+	# Sort introns
+	local_introns = [(i[0],i[1],j) for j,i in enumerate(introns)]
+
+	for x in local_introns:
 		# First handle 5' end of the intron
 		if x[0] in point_coord:
 			point_opens[point_coord.index(x[0])].append(x[2])
@@ -58,140 +65,17 @@ def get_weight_intervals(introns,txend):
 
 		# Check if interval is intronic:
 		if any(x in point_opens[i] for x in point_closes[i+1]):
-			intervals_intronic.append(ExonWeight(point_coord[i],point_coord[i+1],'I'))
+			intervals_intronic.append(SegmentWeight(point_coord[i],point_coord[i+1],'I'))
 		elif len(open_intervals) > 0:
-			intervals_alternative.append(ExonWeight(point_coord[i],point_coord[i+1],'A'))
+			intervals_alternative.append(SegmentWeight(point_coord[i],point_coord[i+1],'A'))
 		else:
-			intervals_exonic.append(ExonWeight(point_coord[i],point_coord[i+1],'C'))
+			intervals_exonic.append(SegmentWeight(point_coord[i],point_coord[i+1],'C'))
 	
 	# Reorder to make plots nicer:
 	output = intervals_intronic+intervals_alternative+intervals_exonic
 	return output
 
-def plotCoverage(gene:Gene,models:dict[str,Model]={},saveFig='',usedNT = [],model=False,splitTime=False,timepoints=[],genome_track=False,show_splicing=False):
-	#assert type(gene) == Gene
-	if len(timepoints) == 0: timepoints = np.arange(len(gene.time))
-	# Get coverage information from events
-	nt = np.arange(max(gene.txend)+gene.bonus)
-	
-	exon_weight_intervals = get_weight_intervals(gene.introns,gene.txend)
-	
-	if not splitTime:
-		plt.figure()
-		for i in timepoints:
-			plt.plot(nt,gene.cov[i],label=gene.time[i])
-			if model:
-				for j,m in models.items():
-					plt.plot(nt,m.cov[i],label = j+' '+str(gene.time[i]))
-			
-			if genome_track:
-				# Find exonic sequences
-				for x in exon_weight_intervals:
-					if x.type == 'I':
-						plt.plot(np.arange(start=x.start,stop=x.stop),-1*np.ones(x.stop-x.start),linewidth=1,color='black')
-					elif x.type == 'A':
-						plt.plot(np.arange(start=x.start,stop=x.stop),-1*np.ones(x.stop-x.start),linewidth=2,color='grey')
-					elif x.type == 'C':
-						plt.plot(np.arange(start=x.start,stop=x.stop),-1*np.ones(x.stop-x.start),linewidth=4,color='silver')
-				# Find cleavage sites
-				for x in gene.txend:
-					plt.plot([x],[-1],'r|')
-		plt.legend()
-		plt.xlabel('Position from TSS (nt)')
-		plt.ylabel('Coverage')
-		if len(saveFig) > 0:
-			plt.savefig(saveFig)
-			plt.close()
-		else:
-			plt.show()
-	else:
-		for i in timepoints:
-			plt.figure()
-			plt.plot(nt,gene.cov[i],label='data')
-			if model:
-				for j,m in models.items():
-					plt.plot(nt,m.cov[i],label=j)
-			if len(usedNT) > 0:
-				plt.plot(nt[usedNT],gene.cov[i][usedNT],'.',label='used')
-
-			if genome_track:
-				# Find exonic sequences
-				for x in exon_weight_intervals:
-					if x.type == 'I':
-						plt.plot(np.arange(start=x.start,stop=x.stop),-1*np.ones(x.stop-x.start),linewidth=1,color='black')
-					elif x.type == 'A':
-						plt.plot(np.arange(start=x.start,stop=x.stop),-1*np.ones(x.stop-x.start),linewidth=2,color='grey')
-					elif x.type == 'C':
-						plt.plot(np.arange(start=x.start,stop=x.stop),-1*np.ones(x.stop-x.start),linewidth=4,color='silver')
-				# Find cleavage sites
-				for x in gene.txend:
-					plt.plot([x],[-1],'r|')
-			if show_splicing:
-				for j in range(len(gene.introns)):
-					plt.plot(np.arange(start=gene.introns[j][0],stop=gene.introns[j][1]),(-2*j-4)*np.ones(gene.introns[j][1]-gene.introns[j][0]),color='darkgoldenrod')
-				
-			plt.legend()
-			plt.xlabel('Position from TSS (nt)')
-			plt.ylabel('Coverage')
-			plt.title(gene.time[i])
-			if len(saveFig) > 0:
-				plt.savefig(saveFig+str(gene.time[i])+'.png',dpi=400)
-				plt.close()
-			else:
-				plt.show()
-"""
-def plotZeroContaminationCoverage(gene,gamma,beta,alpha,c,saveFig='',model=False,timepoints=[]):
-	#assert type(gene) == Gene
-	if len(timepoints) == 0: timepoints = np.arange(start=0,stop=len(gene.time))
-	# Get coverage information from events
-	nt = np.arange(max(gene.txend)+gene.bonus)
-	
-	# Get Contamination:
-	timepoint_zero = gene.cov[0]*beta[0] # Get raw coverage
-	contaminate = (gamma-alpha)/(max(gamma)-alpha)*c
-	print('gamma',gamma)
-	print('alpha',alpha)
-	print('c',c)
-	print('contaminate multiplier:',contaminate)
-
-	exon_weight_intervals = get_weight_intervals(gene.introns,gene.txend)
-	for i in timepoints:
-		local_contamination = timepoint_zero*contaminate[i]/beta[i]
-		local_coverage = gene.cov[i] - local_contamination
-
-		plt.figure()
-		plt.plot(nt,local_coverage,label='data')
-		if model:
-			for j in range(len(gene.model_name)):
-				plt.plot(nt,gene.modelCov[j][i],label=gene.model_name[j])
-
-		# ANNOTATE
-		# Find exonic sequences
-		for x in exon_weight_intervals:
-			if x.type == 'I':
-				plt.plot(np.arange(start=x.start,stop=x.stop),-1*np.ones(x.stop-x.start),linewidth=1,color='black')
-			elif x.type == 'A':
-				plt.plot(np.arange(start=x.start,stop=x.stop),-1*np.ones(x.stop-x.start),linewidth=2,color='grey')
-			elif x.type == 'C':
-				plt.plot(np.arange(start=x.start,stop=x.stop),-1*np.ones(x.stop-x.start),linewidth=4,color='silver')
-		# Find cleavage sites
-		for x in gene.txend:
-			plt.plot([x],[-1],'r|')
-		# Show splice-sites
-		for j in range(len(gene.introns)):
-			plt.plot(np.arange(start=gene.introns[j][0],stop=gene.introns[j][1]),(-2*j-4)*np.ones(gene.introns[j][1]-gene.introns[j][0]),color='darkgoldenrod')
-		
-		plt.legend()
-		plt.xlabel('Position from TSS (nt)')
-		plt.ylabel('Coverage')
-		plt.title(gene.time[i])
-		if len(saveFig) > 0:
-			plt.savefig(saveFig+str(gene.time[i])+'.png',dpi=400)
-			plt.close()
-		else:
-			plt.show()"""
-
-def color_generator():
+def _color_generator():
 	# Define a list of colors you want to cycle through
 	colors = ['black', 'red', 'green', 'blue', 'orange', 'purple']
 		
@@ -202,54 +86,30 @@ def color_generator():
 	while True:
 		yield next(color_cycle)
 
-plot_config = {}
-plot_config['normalize'] = False
-plot_config['model'] = True
-plot_config['normalize_param'] = {}
-plot_config['gene_label'] = True
-plot_config['splicing'] = False
-plot_config['scale_y_axis'] = False
-plot_config['spacing'] = 20
-
-def combinedPlot(gene:Gene,beta:np.ndarray,savename:str|Path,config:dict,model:dict[str,Model]={}):
-	"""
-	combinedPlot creates a bigwig like plot of coverage with modeled fits (toggleable)
-
-	Inputs:
-	gene : SKaTERGene object
-	beta : timepoint weights
-	savename : name of output file
-	config : parameters used to create plot (from plot_config)
-	"""
+def combinedPlot(gene:SkaterData,savename:Path,timepoints:np.ndarray|list[float],model:dict[str,np.ndarray]={},spacing:int=20,gene_label:bool=True,label_introns:bool=False,scale_y_axis:bool=False) -> None:
 	# Parameters
-	num_timepoints = len(gene.time)
-	nt = np.arange(max(gene.txend)+gene.bonus)[::config['spacing']]
-	if config['normalize']:
-		contamination = ((config['normalize_param']['gamma']-config['normalize_param']['a'])/(max(config['normalize_param']['gamma'])-config['normalize_param']['a']))*config['normalize_param']['c']
-		num_timepoints = num_timepoints - 1
+	num_timepoints = len(timepoints)
+	nt = np.arange(len(gene.cov[0]))[::spacing]
+
 	data = {}
 	for i in range(num_timepoints):
-		if config['normalize']:
-			data[i] = gene.cov[i+1][::config['spacing']] - gene.cov[0][::config['spacing']]*beta[0]*contamination[i+1]
-		else:
-			data[i] = gene.cov[i][::config['spacing']]
+		data[i] = gene.cov[i][::spacing]
 
 	# Create separate subplots for each timepoint
-	if config['gene_label']:
+	if gene_label:
 		fig, axs = plt.subplots(num_timepoints+1, 1, sharex=True, figsize=(10, 6))
 	else:
 		fig, axs = plt.subplots(num_timepoints, 1, sharex=True, figsize=(10, 6))
 	# Plot the data for each timepoint as solid bars
-	bar_width = config['spacing']
+	bar_width = spacing
 
 	# Calculate the common y-axis limits
-	global_min = min(np.min(data[timepoint]) for timepoint in range(num_timepoints))
-	global_max = max(np.max(data[timepoint]) for timepoint in range(num_timepoints))
+	global_min = min(np.min(x[nt]) for x in gene.cov)
+	global_max = max(np.max(x[nt]) for x in gene.cov)
 	for i in range(num_timepoints):
 		axs[i].bar(nt, data[i], width=bar_width, align='center', color='skyblue',antialiased='none')
-		if config['normalize']: axs[i].set_ylabel(str(gene.time[i+1]))
-		else: axs[i].set_ylabel(str(gene.time[i]))
-		if config['scale_y_axis']: axs[i].set_ylim(global_min, global_max)  # Set the same y-axis limits for all subplots
+		axs[i].set_ylabel(str(timepoints[i]))
+		if scale_y_axis: axs[i].set_ylim(global_min, global_max)  # Set the same y-axis limits for all subplots
 
 		# Remove spines and ticks
 		axs[i].spines['top'].set_visible(False)
@@ -259,35 +119,31 @@ def combinedPlot(gene:Gene,beta:np.ndarray,savename:str|Path,config:dict,model:d
 		axs[i].tick_params(axis='both', which='both', length=0)
 
 		#axs[i].plot(nt, model_curve, color='orange')
-		if config['model']:
-			cg = color_generator()
-			for k,m in model.items():
-				y = next(cg)
-				if config['normalize']:
-					#axs[i].plot(nt,gene.model[k].cov[i+1][::config['spacing']]*beta[i+1],label=k,linewidth=0.8,color=y)
-					axs[i].plot(nt,m.cov[i+1][::config['spacing']],label=k,linewidth=0.8,color=y)
-				else:
-					#axs[i].plot(nt,gene.model[k].cov[i][::config['spacing']]*beta[i],label=k,linewidth=0.8,color=y)
-					axs[i].plot(nt,m.cov[i][::config['spacing']],label=k,linewidth=0.8,color=y)
-	if config['gene_label']:
+		cg = _color_generator()
+		for k,m in model.items():
+			y = next(cg)
+			axs[i].plot(nt,m[i][nt],label=k,linewidth=0.8,color=y)
+	if gene_label:
 		# Add genome label
-		exon_weight_intervals = get_weight_intervals(gene.introns,gene.txend)
+		introns = [i for i in gene.introns.keys()]
+		introns.sort(key=lambda x: (x[1], x[0]))
+		exon_weight_intervals = get_weight_intervals(introns,gene.cps)
 		
 		for x in exon_weight_intervals:
-			if x.type == 'I':
+			if x.weight == 'I':
 				axs[-1].plot(np.arange(start=x.start,stop=x.stop),np.zeros(x.stop-x.start),linewidth=1,color='black')
-			elif x.type == 'A':
+			elif x.weight == 'A':
 				axs[-1].plot(np.arange(start=x.start,stop=x.stop),np.zeros(x.stop-x.start),linewidth=2,color='grey')
-			elif x.type == 'C':
+			elif x.weight == 'C':
 				axs[-1].plot(np.arange(start=x.start,stop=x.stop),np.zeros(x.stop-x.start),linewidth=4,color='silver')
 		# Find cleavage sites
-		for x in gene.txend:
+		for x in gene.cps:
 			axs[-1].plot([x],[0],'r|')
 		y_min = -1
-		if config['splicing']:
+		if label_introns:
 			# Show splice-sites
-			for j in range(len(gene.introns)):
-				axs[-1].plot(np.arange(start=gene.introns[j][0],stop=gene.introns[j][1]),(-2*j-2)*np.ones(gene.introns[j][1]-gene.introns[j][0]),color='darkgoldenrod')
+			for j in range(len(introns)):
+				axs[-1].plot(np.arange(start=introns[j][0],stop=introns[j][1]),(-2*j-2)*np.ones(introns[j][1]-introns[j][0]),color='darkgoldenrod')
 			y_min = -2*j-3
 		axs[-1].set_ylim(y_min,1)
 
@@ -312,65 +168,62 @@ def combinedPlot(gene:Gene,beta:np.ndarray,savename:str|Path,config:dict,model:d
 	plt.savefig(savename,dpi=400)
 	plt.close()
 
-bar_config = {}
-bar_config['n_rows'] = 3
-bar_config['height'] = 10
-bar_config['dpi'] = 100
-bar_config['model'] = True
-bar_config['model_contamination'] = False
-bar_config['normalize_param'] = {}
-
-def junctionalPlot(gene:Gene,beta:np.ndarray,savename:str,config:dict,model:dict[str,Model]={}):
-	"""
-	junctionalPlot creates a set of barplots of junctional coverage for each timepoint and the modeled coverage (togglable)
-
-	Inputs:
-	gene : SKaTERGene object
-	beta : timepoint weights
-	savename : output path
-	config : bar_config dictionary
-	"""
-	num_plots = len(gene.jct)
-	num_rows = config['n_rows']
+def junctionalPlot(gene:SkaterData,savename:Path,timepoints:np.ndarray|list[float],model:dict[str,dict[tuple[int,int],tuple[np.ndarray,list[np.ndarray]]]]={},n_rows:int=3):
+	introns = [i for i in gene.introns.keys()]
+	introns.sort(key=lambda x: (x[1], x[0]))
+	num_plots = len(timepoints)
+	num_rows = n_rows
 	num_cols = (num_plots + num_rows - 1) // num_rows
 
 	# Calculate the figure size based on the number of columns
 	fig_width = 4 * num_cols
-	fig_height = config['height']
-	fig, axes = plt.subplots(nrows=num_rows, ncols=num_cols, figsize=(fig_width, fig_height))
+	fig_height = 10
 
-	for i, (k, values) in enumerate(gene.jct.items()):
-		row = i // num_cols
-		col = i % num_cols
-		x = np.arange(len(values))
-		ax = axes[row, col] # type: ignore
-		ax.bar(x, values*beta, tick_label=gene.time, label="Data",color='skyblue')
+	for n_plot, (i, values) in enumerate(gene.introns.items()):
+	
+		local_savename = savename.parent / f'{savename.stem}_{n_plot}{savename.suffix}'
+		fig, axes = plt.subplots(nrows=num_rows, ncols=num_cols, figsize=(fig_width, fig_height))
 
-		if config['model']:
-			cg = color_generator()
-			for n,m in model.items():
-				if config['model_contamination']: 
-					multiplier = ((config['normalize_param']['gamma']-config['normalize_param']['a'])/(max(config['normalize_param']['gamma'])-config['normalize_param']['a']))*config['normalize_param']['c']
-					con = multiplier*values[0]*beta[0]
-				else: con = np.zeros(len(gene.time))
-				y = next(cg)
-				ax.plot(x, m.jct[k] + con, linestyle='-', label=n,color=y)
-		
-		if k[-1] == 'J': ax.set_title(f"Coordinate: ({k[0]},{k[1]}), Label: {k[-1]}")
-		else: ax.set_title(f"Coordinate: {k[0]}, Label: {k[-1]}")
-		
-		ax.set_xlabel("Timepoints")
-		ax.set_ylabel("Coverage")
-		ax.legend()
+		for t in range(len(timepoints)):
+			# Get plot number
+			row = t // num_cols
+			col = t % num_cols
+			ax = axes[row,col]
 
-	# Remove any empty subplots
-	for i in range(num_plots, num_rows * num_cols):
-		row = i // num_cols
-		col = i % num_cols
-		fig.delaxes(axes[row, col])# type: ignore
+			# Get positions and splicing status
+			pos = values[t][0]
+			status = values[t][1]
 
-	plt.tight_layout()
-	plt.savefig(savename,dpi=config['dpi'])
+			# Gather reads by position
+			grouped_pos = np.unique(pos)
+			counts = np.zeros(len(grouped_pos))
+			spliced = np.zeros(len(grouped_pos))
+			for p,s in zip(pos,status):
+				idx = np.searchsorted(grouped_pos,p)
+				counts[idx] += 1
+				spliced[idx] += s
+			
+			# Create plots
+			ax.scatter(grouped_pos,spliced/counts,counts**0.5)
+			ax.set_title(f'Intron ({i[0]},{i[1]}) at {timepoints[t]} min')
+			ax.set_xlabel('Distance from TSS')
+			ax.set_ylabel('Fractional Splicing Status')
+
+			# Add modeled plots
+			for m,x in model.items():
+				p = x[i][0]
+				s = x[i][1][t]
+				ax.plot(p,s,label=m)
+
+		# Remove any empty subplots
+		for j in range(num_plots, num_rows * num_cols):
+			row = j // num_cols
+			col = j % num_cols
+			fig.delaxes(axes[row, col])# type: ignore
+
+		plt.tight_layout()
+		plt.savefig(local_savename,dpi=400)
+		plt.close()
 
 def evolutionPlot(param:ParameterEvolution,path:Path,name:str) -> None:
 	# Assume path is a pathlib Path.

@@ -1,44 +1,40 @@
 import sys
+import pickle
+import logging
 import numpy as np
 
 from pathlib import Path
-from copy import deepcopy
+from typing import Callable
 from importlib import import_module
 
-from formats import Gene
+from formats import SkaterData, OptimizerSolution, Bounds
+from formats.events import overlap, get_event_code
 
-from .core import CovProperties,EventProperties
+from .evolve import getBounds
+from .core import Intervals, Junctions, Event, RssProperties
 
-def splitIntervals(ntUsed,critPoint):
-	"""
-	splitIntervals divides ntUsed up based on the location of critPoints
+def get_groups(introns:list[tuple[int,int]],cps:list[int]) -> tuple[dict[tuple[int,int],list[tuple[int,int,int]]],list[tuple[int,int,int]],list[tuple[int,int]]]:
+	# Sort introns
+	introns.sort(key=lambda x: (x[1],x[0]))
+	introns_idx = [(i[0],i[1],j) for j,i in enumerate(introns)]
 
-	Inputs:
-	ntUsed : list of nucleotides used
-	critPoint : list of critPoint tuples
+	# Sort CPS
+	cps.sort()
+	cleave = [(c,i+len(introns)) for i,c in enumerate(cps)]
 
-	Returns:
-	dictionary of interval name to numpy array of nucleotides included
-	"""
-	temp = {}
-	zone = 0
-	zoneNames = [critPoint[0][1]+str(critPoint[0][2])] + [critPoint[i-1][1]+str(critPoint[i-1][2])+critPoint[i][1]+str(critPoint[i][2]) for i in range(1,len(critPoint))]
-	for name in zoneNames: temp[name] = []
-	for n in ntUsed:
-		flag = True
-		while flag:
-			if n < critPoint[zone][0]: # position is in zone
-				temp[zoneNames[zone]].append(n)
-				flag = False
-			else:
-				zone += 1
-				if zone > len(critPoint):
-					KeyError('Max position exceeded')
-	# Convert to np array of np array
-	output = {}
-	for k in temp.keys():
-		output[k] = np.array(temp[k])
-	return output
+	# Group introns by interval
+	grouped_introns = overlap(introns_idx)
+
+	# Find introns in base event (i.e. those that conflict with cps)
+	basic = []
+	remove_intervals = []
+	for i,k in grouped_introns.items():
+		if any([i[0] <= c[0] <= i[1] for c in cleave]):
+			basic.extend(k)
+			remove_intervals.append(i)
+	for i in remove_intervals: del grouped_introns[i]
+
+	return grouped_introns,basic,cleave
 
 def get_intervals(start,stop,crit_points,window_size):
 	"""
@@ -68,199 +64,322 @@ def get_intervals(start,stop,crit_points,window_size):
 			output.append([crit[i-1],crit[i]])
 	return output
 
-def checkNT(gene,beta,window_size,mask):
-	"""
-	checks if nucleotides are valid
+def initialize_mask(gene:SkaterData,config:dict) -> np.ndarray:
+	# Get list of critpoints (mask boundry positions)
+	n_nts = len(gene.cov[0])
+	crits = np.unique([i[0] for i in gene.introns.keys()] + [i[1] for i in gene.introns.keys()] + [i for i in gene.cps] + [0,n_nts])
 
-	Inputs:
-	gene : SKaTERGene object
-	beta : weights for each timepoint (beta)
-	window_size : size of sliding variance window
-	mask : number of nucleotides downstream of the TSS to mask
+	# Break into smaller windows as needed
+	window_size = int(config['initialize']['window_size'])
+	filter_intervals = []
+	for start, stop in zip(crits[:-1], crits[1:]):
+		filter_intervals.extend(get_intervals(int(start), int(stop), crits.tolist(), window_size))
+	
+	# Apply variance filter to windows
+	beta = np.array(config['experimental']['beta'])
+	temp_cov = np.transpose(gene.cov) * beta
+	valid_nt = np.zeros(n_nts,dtype=bool)
 
-	Returns:
-	numpy array of valid nucleotides (bool)
-	"""
+	for start, stop in filter_intervals:
+		local_cov = temp_cov[start:stop]
+		local_var = np.var(local_cov,1)
+		avg = np.average(local_var)
+		valid_nt[start:stop] = local_var >= avg
 
-	output = np.zeros(len(gene.cov[0]))
-	temp_cov = np.transpose(gene.cov)*beta
-	for event in gene.events:
-		# Block duplicate crit points
-		local_crit = set([x[0] for x in event.critPoint])
-		if event.basic:
-			#print(local_crit)
-			intervals = []
-			for start,stop in zip(event.start,event.stop):
-				intervals.extend(get_intervals(start,stop,local_crit,window_size))
-		else:
-			intervals = get_intervals(event.start,event.stop,local_crit,window_size)
+	# Mask starting window
+	tss_mask = int(config['initialize']['mask'])
+	valid_nt[:tss_mask] = False
+
+	# Include only every Nth nucleotide
+	nt_step = int(config['initialize']['nt_step'])
+	mask = np.zeros(n_nts, dtype=bool)
+	for start, stop in filter_intervals:
+		nts = np.arange(start, stop)
+		nts = nts[valid_nt[nts]][::nt_step]
+		mask[nts] = True
+
+	return mask
+
+def initialize_intervals(start:np.ndarray,stop:np.ndarray,subgroup:list[tuple[int,int,int]],basic:list[tuple[int,int,int]],cleave:list[tuple[int,int]]) -> Intervals:
+	local_introns = subgroup + basic	
+
+	# Get local v index
+	local_v = np.sort([-1] + [i[2] for i in local_introns] + [i[1] for i in cleave]) + 4
+
+	# Get local crticical point index
+	local_c = np.unique([0] + [i[0] for i in local_introns] + [i[1] for i in local_introns] + [i[0] for i in cleave])
+	
+	# Get event code
+	event_code = get_event_code(local_introns,cleave)
+
+	# Load functions
+	mod = import_module(event_code)
+	f_vi: Callable[[np.ndarray],np.ndarray] = mod.calculateVI
+	f_dr: Callable[[np.ndarray,np.ndarray,np.ndarray],np.ndarray] = mod.calculateDR
+	f_delta: Callable[[np.ndarray],np.ndarray] = mod.calculateDelta
+	f_cov: Callable[[np.ndarray,np.ndarray,np.ndarray,float,float,float,np.ndarray,np.ndarray,np.ndarray,np.ndarray,float,float]] = mod.coverage
+
+	# Define weight algorithm for timepoint
+	weight = 1.0
+
+	return Intervals(start,stop,weight,event_code,local_v,local_c,f_vi,f_dr,f_delta,f_cov)
+
+def initialize_junctions(intron:tuple[int,int],position:np.ndarray,status:np.ndarray,timepoint:float,grouped_introns:dict[tuple[int,int],list[tuple[int,int,int]]],basic:list[tuple[int,int,int]],cleave:list[tuple[int,int]]) -> list[Junctions]:
+	logger = logging.getLogger()
+	# Sort groups by position
+	groups =  [i for i in grouped_introns.keys()]
+	groups.sort()
+	next_window = [groups[i+1][0] for i in range(len(groups[:-1]))]+[float('inf')]
+
+	# Sort positions and status
+	sort_idx = np.argsort(position)
+	pos_sorted = position[sort_idx]
+	status_sorted = status[sort_idx]
+
+	# Screen positions past CPS in first timepoint
+	if timepoint == 0:
+		sort_idx = pos_sorted < max([x[0] for x in cleave])
+		pos_sorted = pos_sorted[sort_idx]
+		status_sorted = status_sorted[sort_idx]
+
+	local_introns = [i for i in basic] # Add basic introns
+	unassigned_positions = np.ones(len(pos_sorted),dtype=bool)
+	junction_list = []
+
+	# Check if intron is basic (i.e. its first interval MAY NOT BE IN A GROUP).
+	if intron in [(i[0],i[1]) for i in basic]:
+		# Next group start position
+		upcoming_window = min([g[0] for g in groups if g[0] > intron[1]], default=float('inf'))
+
+		# Remove duplicates
+		local_introns = list(set(basic))
+		
+		# Sort by intron number
+		local_introns.sort(key = lambda x : x[2])
+
+		# Determine which positions need this group (i.e. all positions until the next group starts that are not yet assigned).
+		idx = np.where(np.logical_and(pos_sorted < upcoming_window, unassigned_positions))[0]
+
+		# If no positions, skip
+		if len(idx) > 0:
+			# Find event code
+			event_code = get_event_code(local_introns,cleave)
+
+			# Determine which junction should be used
+			for j,x in enumerate(local_introns):
+				if intron == (x[0],x[1]):
+					jct_str = 'J' + event_code.split('J')[1:][j]
+					break
+
+			# Load event module
+			try: mod = import_module(event_code)
+			except ModuleNotFoundError: 
+				logger.debug(f'Missing module {event_code}')
+				return junction_list
+
+			# Get functions from module
+			f_vi:Callable[[np.ndarray],np.ndarray] = mod.calculateVI
+			f_dr:Callable[[np.ndarray,np.ndarray,np.ndarray],np.ndarray] = mod.calculateDR
+			f_delta: Callable[[np.ndarray],np.ndarray] = mod.calculateDelta
+			f_jct: Callable[[np.ndarray,np.ndarray,np.ndarray,float,float,float,np.ndarray,np.ndarray,np.ndarray,np.ndarray,float,float]] = getattr(mod,jct_str)
+
+			# Get local v index
+			local_v = np.unique([j[2] for j in local_introns] + [j[1] for j in cleave]) + 4
+
+			# Get local crticical point index
+			local_c = np.unique([0] + [j[0] for j in local_introns] + [j[1] for j in local_introns] + [j[0] for j in cleave])
 			
-		for subevent in intervals:
-			local_cov = temp_cov[subevent[0]:subevent[1]]
-			local_var = np.var(local_cov,1)
-			avg = np.average(local_var)
-			for x,i in zip(local_var,range(subevent[0],subevent[1])):
-				if x < avg: output[i] = -1
-				else: output[i] = 1 
-	
-	for i in range(mask):
-		output[i] = -1
-	return output > 0
+			# Get local weight
+			weight = 1.0
 
-def initialize_tuple(gene:Gene,valid_nt:np.ndarray,function_dir:Path,ntstep:int=10,downstream:bool=True) -> list[EventProperties]:
-	"""
-	Creates event tuple and used_invervals
+			# Add junction to junction list
+			jct = Junctions(intron[0],intron[1],pos_sorted[idx],status_sorted[idx],timepoint,weight,event_code,local_v,local_c,f_vi,f_dr,f_delta,f_jct)
+			junction_list.append(jct)
 
-	Inputs:
-	gene : SKaTERGene object
-	valid_nt : valid nucleotides (from checkNT)
-	ntstep : step between used nucleotides (int, default=10)
-	downstream : include downstream nucleotides (bool, default=True)
+			# Update unassiged_positions
+			unassigned_positions[idx] = False
 
-	Returns:
-	eventParameters : EventProperties object
-	"""
-	eventParameters = []
-	
-	# Add function directory to path
+	for i in range(len(groups)):
+		if intron[0] > groups[i][1]: continue # intron starts after group
+
+		# Add intervening introns to list of local introns
+		local_introns.extend(grouped_introns[groups[i]])
+
+		# Remove duplicates
+		local_introns = list(set(local_introns))
+		
+		# Sort by intron number
+		local_introns.sort(key = lambda x : x[2])
+
+		# Determine which positions need this group (i.e. all positions until the next group starts that are not yet assigned).
+		idx = np.where(np.logical_and(pos_sorted < next_window[i], unassigned_positions))[0]
+
+		# If no positions, skip
+		if len(idx) == 0: continue
+
+		# Find event code
+		event_code = get_event_code(local_introns,cleave)
+
+		# Determine which junction should be used
+		for j,x in enumerate(local_introns):
+			if intron == (x[0],x[1]):
+				jct_str = 'J' + event_code.split('J')[1:][j]
+				break
+
+		# Load event module
+		try: mod = import_module(event_code)
+		except ModuleNotFoundError: 
+			logger.debug(f'Missing module {event_code}')
+			break
+
+		# Get functions from module
+		f_vi:Callable[[np.ndarray],np.ndarray] = mod.calculateVI
+		f_dr:Callable[[np.ndarray,np.ndarray,np.ndarray],np.ndarray] = mod.calculateDR
+		f_delta: Callable[[np.ndarray],np.ndarray] = mod.calculateDelta
+		f_jct: Callable[[np.ndarray,np.ndarray,np.ndarray,float,float,float,np.ndarray,np.ndarray,np.ndarray,np.ndarray,float,float]] = getattr(mod,jct_str)
+
+		# Get local v index
+		local_v = np.sort([-1] + [i[2] for i in local_introns] + [i[1] for i in cleave]) + 4
+
+		# Get local crticical point index
+		local_c = np.unique([0] + [j[0] for j in local_introns] + [j[1] for j in local_introns] + [j[0] for j in cleave])
+
+		# Get local weight
+		weight = 1.0
+
+		# Add junction to junction list
+		jct = Junctions(intron[0],intron[1],pos_sorted[idx],status_sorted[idx],timepoint,weight,event_code,local_v,local_c,f_vi,f_dr,f_delta,f_jct)
+		junction_list.append(jct)
+
+		# Update unassiged_positions
+		unassigned_positions[idx] = False
+
+	return junction_list
+
+def initialize_events(intervals:list[Intervals],junctions:list[Junctions]) -> list[Event]:
+	# Initialize a dictionary of Events keyed by tuple[event_code,v,critpoints,f_vi,f_dr,f_delta]
+	grouped_events:dict[tuple,Event] = {}
+
+	for x in intervals:
+		k = (x.event_code, tuple(x.v.tolist()), tuple(x.crit.tolist()))
+		if k not in grouped_events.keys():
+			grouped_events[k] = Event([],[],x.event_code,x.v,x.crit,x.f_vi,x.f_dr,x.f_delta)
+		grouped_events[k].cov.append(x)
+
+	for x in junctions:
+		k = (x.event_code, tuple(x.v.tolist()), tuple(x.crit.tolist()))
+		if k not in grouped_events.keys():
+			grouped_events[k] = Event([],[],x.event_code,x.v,x.crit,x.f_vi,x.f_dr,x.f_delta)
+		grouped_events[k].jct.append(x)
+
+	return list(grouped_events.values())
+
+def initialize_zerocheck(event_list:list[Event]) -> Callable[[np.ndarray],bool]:
+	# Get list of zeroCheck functions for each event
+	check_functions:list[tuple[Callable[[np.ndarray],bool],np.ndarray]] = []
+	for x in event_list:
+		mod = import_module(x.event_code)
+		f_zero:Callable[[np.ndarray],bool] = mod.zeroCheck
+		check_functions.append((f_zero,x.v))
+
+	# Return zeroCheck closure
+	def zeroCheck(var:np.ndarray) -> bool:
+		for f_zero, idx in check_functions:
+			if not f_zero(var[idx]):
+				return False
+		return True
+	return zeroCheck
+
+def initialize_gene(gene:SkaterData,config:dict) -> tuple[Callable[[np.ndarray], bool],list[Event]]:
+	# Add functions to PATH
+	function_dir = Path(config['files']['function_directory'])
 	sys.path.append(str(function_dir.resolve()))
 
-	# Check if gene has bonus coverage
-	if gene.bonus == 0: downstream = False
+	# Get intron and CPS indexes and groups
+	grouped_introns, basic, cleave = get_groups([i for i in gene.introns.keys()],[i for i in gene.cps])
 
-	# Write Tuple
-	for x in gene.events:
-		#assert type(x) == SKaTERGene.Event
+	# Get list of positions
+	positions = [0, len(gene.cov[0])]
+	for i in grouped_introns.keys(): positions.extend([i[0],i[1]])
+	positions = np.unique(positions)
 
-		# Load modules
-		mod = import_module(x.code)
-		
-		# Get batic Functions
-		basic_fun = (mod.calculateVI,mod.calculateDelta,mod.calculateDR) # [basic functions]	
+	# Allocate arrays for zeroCheckers, intervals, and junctions
+	intervals:list[Intervals] = []
+	junctions:list[Junctions] = []
 
-		# Define basic properties
-		lambdas = np.array(x.v) # [coords for lambdas]
-		critNT = np.array([0] + [i[0] for i in x.critPoint]) # [critNTs] 
-		critNT.sort()
+	# Initialize Intervals
+	basic_starts = []
+	basic_stops = []
+	for start,stop in zip(positions[:-1],positions[1:]):
+		# Check if positions are in the interval
+		if (start,stop) not in grouped_introns.keys():
+			basic_starts.append(start)
+			basic_stops.append(stop)
+			continue
+		i = initialize_intervals(np.array([start]),np.array([stop]),grouped_introns[(start,stop)],basic,cleave)
+		intervals.append(i)
+	i = initialize_intervals(np.array(basic_starts),np.array(basic_stops),[],basic,cleave)
+	intervals.append(i)
 
-		# Get nt to be analyzed
-		if x.basic:
-			#ntUsed = [np.arange(start=i,stop=j,step=ntstep)[valid_nt[np.arange(start=i,stop=j,step=ntstep)]] for i,j in zip(x.start,x.stop)]
-			ntUsed = []
-			for i,j in zip(x.start,x.stop):
-				ntUsed.append(np.arange(start=i,stop=j)[valid_nt[i:j]][::ntstep])
-			if downstream:
-				int2nt = splitIntervals(np.concatenate(ntUsed[:-1]),x.critPoint)
-				int2nt['terminal'] = deepcopy(ntUsed[-1])
-			else:
-				int2nt = splitIntervals(np.concatenate(ntUsed),x.critPoint)
-				int2nt['terminal'] = []
-			#ntUsed = np.concatenate(ntUsed)
-		else:
-			#ntUsed = np.arange(start=x.start,stop=x.stop,step=ntstep)[valid_nt[np.arange(start=x.start,stop=x.stop,step=ntstep)]]
-			ntUsed = np.arange(start=x.start,stop=x.stop)[valid_nt[x.start:x.stop]][::ntstep]
-			int2nt = splitIntervals(ntUsed,x.critPoint)
-		
-		nt = [] # [nt*interval]
-		generator = [] # [generator*interval]
-		for i in x.usedIntervals:
-			nt.append(int2nt[i])
-			generator.append(getattr(mod,'generator_'+i))
-		if x.basic and len(int2nt['terminal'])>0:
-			generator.append(getattr(mod,'generator_terminal'))
-			nt.append(int2nt['terminal'])
-		
-		# Save Event
-		eventParameters.append(EventProperties(lambdas,critNT,nt,basic_fun,generator))
-	return eventParameters
+	# Initialize Junctions
+	for i,x in gene.introns.items():
+		for j,t in enumerate(np.array(config['experimental']['times'])):
+			pos = x[j][0]
+			status = x[j][1]
+			jct = initialize_junctions(i,pos,status,t,grouped_introns,basic,cleave)
+			junctions.extend(jct)
 
-def getCoverage(gene:Gene,beta:np.ndarray,gamma:np.ndarray,ntused:np.ndarray,timepoint_weight_algorithm:str = '',jct_weight_algorithm:str = ''):
-	"""
-	getCoverage creates a CovProperties tuple to hold coverage for gene
+	# Group Junctions and intervals
+	event_list = initialize_events(intervals,junctions)
 
-	Inputs:
-	gene : SKaTERGene object
-	beta : numpy array of beta
-	gamma : numpy array of gamma
-	ntused : numpy array of nucleotides used (from checkNT)
-	timepoint_weight_algorithm : key for coverage weights
-	jct_weight_algorithm : key for junction weights
+	# Define zero_checker functions
+	zero_checker = initialize_zerocheck(event_list)
 
-	Returns:
-	CovProperties object
-	"""
-	cov = np.transpose(np.transpose(gene.cov[:,ntused]))
-	jct = np.transpose(np.array([gene.jct[event.jct2coord[x]] for event in gene.events for interval in event.usedIntervals for x in event.int2jct[interval]]))
-	#temp = []
-	#for event in gene.events:
-	#	for interval in event.usedIntervals:
-	#		for x in event.int2jct[interval]:
-	#			temp.append(gene.jct[event.jct2coord[x]]*beta)
-	#jct = np.transpose(np.array(temp))
+	return zero_checker,event_list
 
-	# Timepoint Weights
-	if timepoint_weight_algorithm == 'no_zero':
-		timepoint_weight = np.ones(len(gene.time))
-		timepoint_weight[0] = 0
-	elif timepoint_weight_algorithm == 'naive':
-		total_counts = np.sum(cov,1)
-		timepoint_weight = max(total_counts)/total_counts
-		timepoint_weight[0] = 0
-	elif timepoint_weight_algorithm == 'presubtract_contamination':
-		alpha = 0.5
-		c = 0.9
-		temp = (gamma-alpha)/(max(gamma)-alpha)*c
-		contaminate = cov[0]*temp[:,np.newaxis]
-		total_counts = np.sum(cov-contaminate,1)
-		timepoint_weight = max(total_counts)/total_counts
-		timepoint_weight[0] = 0
-	elif timepoint_weight_algorithm == 'approaching_steady_state':
-		# Intermediate state weights
-		norm_cov = cov / np.sum(cov,1)[:,np.newaxis]
-		rank = np.array([0]+[sum((norm_cov[i]-norm_cov[-1])**2) for i in range(1,len(norm_cov))])
-		timepoint_weight = 7*rank/sum(rank)
-		timepoint_weight[0] = 0
-		timepoint_weight[-1] = 1
-	elif timepoint_weight_algorithm == 'no_steady':
-		timepoint_weight = np.ones(len(gene.time))
-		timepoint_weight[-1] = 0
+def initialize(config:dict,gene_path:Path,bound:Bounds=Bounds()) -> tuple[OptimizerSolution,np.ndarray,Callable[[np.ndarray],bool],RssProperties]:
+	logger = logging.getLogger('__main__')
+
+	with open(gene_path,'rb') as fb:
+		gene:SkaterData = pickle.load(fb)
+	logger.debug('loaded gene')
+
+	# Read experimental properties
+	gamma = np.array(config['experimental']['gamma'])
+	beta = np.array(config['experimental']['beta'])
+	time = np.array(config['experimental']['times'])
+
+	# Get parameter bounds
+	bounds = getBounds(bound,len(gene.introns),len(gene.cps),len(time))
+	logger.debug('loaded bounds')
+
+	# Get initialization properties
+	unreleased_bool = config['initialize']['unreleased']
+	likelihood_bool = config['initialize']['likelihood']
+	timepoint_weights = np.ones(len(time))
+
+	# Initialize mask properties
+	mask = initialize_mask(gene,config)
+
+	# Initialize main properties
+	zeroCheck, event_list = initialize_gene(gene,config)
+
+	# Gather RssProperties
+	rss_prop = RssProperties(time,gamma,beta,timepoint_weights,gene.cov,mask,event_list,unreleased_bool,likelihood_bool)
+
+	# Get save parameters
+	temp_introns = [x for x in gene.introns.keys()]
+	temp_introns.sort(key=lambda x: (x[1], x[0]))
+	if gene.strand == '+':
+		tss = gene.tss
+		tes = [x + gene.tss for x in gene.cps]
+		tes.sort()
+		introns = [(x[0]+gene.tss,x[1]+gene.tss) for x in temp_introns]
 	else:
-		timepoint_weight = np.ones(len(gene.time))
-
-	if jct_weight_algorithm == '':
-		jct_weight = 10*np.ones(len(jct[0]))
-	elif jct_weight_algorithm == '1K_CPS':
-		jct_weight = []
-		for event in gene.events:
-			for interval in event.usedIntervals:
-				for x in event.int2jct[interval]: 
-					if event.jct2coord[x][-1] == 'C':
-						jct_weight.append(1000)
-					else:
-						jct_weight.append(1)
-	elif jct_weight_algorithm == 'Distance':
-		jct_weight = []
-		for event in gene.events:
-			for interval in event.usedIntervals:
-				for x in event.int2jct[interval]: 
-					if event.jct2coord[x][-1] == 'C':
-						jct_weight.append(event.jct2coord[x][0])
-					elif event.jct2coord[x][-1] == 'J':
-						jct_weight.append(event.jct2coord[x][1]-event.jct2coord[x][0])
-					else:
-						jct_weight.append(1)
-	elif jct_weight_algorithm == 'None': # No weights
-		jct_weight = np.zeros(len(jct[0]))
-	elif jct_weight_algorithm == 'jct':
-		jct_weight = []
-		for event in gene.events:
-			for interval in event.usedIntervals:
-				for x in event.int2jct[interval]: 
-					if event.jct2coord[x][-1] == 'J':
-						jct_weight.append(10)
-					else:
-						jct_weight.append(0)
-	else:
-		jct_weight = np.zeros(len(jct[0]))
-
-	return CovProperties(gene.time,cov,jct,timepoint_weight,np.array(jct_weight),gamma)
+		tss = gene.tss
+		tes = [gene.tss - x for x in gene.cps]
+		tes.sort(reverse=True)
+		introns = [(gene.tss-x[1],gene.tss-x[0]) for x in temp_introns]
+	downstream = len(gene.cov[0]) - max(gene.cps)
+	gene_prop = OptimizerSolution(gene.gene,gene.chrom,gene.strand,tss,tes,downstream,introns,-1,0,np.nan,'',np.array([]))
+	return gene_prop,bounds,zeroCheck,rss_prop

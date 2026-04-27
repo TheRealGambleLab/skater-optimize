@@ -1,10 +1,7 @@
-import sys
 import numpy as np
 
 from numba import njit
-from pathlib import Path
 from typing import Callable
-from importlib import import_module
 
 from formats import Bounds
 
@@ -28,31 +25,7 @@ def getBounds(b:Bounds,n_introns:int,n_txend:int,n_times:int) -> np.ndarray:
 	bounds = G_bounds+vspawndrb+vBounds+polBounds+contamination
 	return np.array(bounds)
 
-
-def getZeroChecker(gene,function_dir:Path) -> Callable[[np.ndarray],bool]:
-	"""
-	getZeroChecker loads zerochecker based on gene's event definitions
-	
-	Inputs:
-	gene : SKaTERGene object
-
-	Returns:
-	zeroCheck : function that returns True if valid and False if parameters return divide by zero error
-	"""
-	#assert type(gene) == SKaTERGene.Gene
-	sys.path.append(str(function_dir.resolve()))
-	checkFunctions = [] # [(zeroCheck, v)]
-	for x in gene.events:
-		mod = import_module(x.code)
-		checkFunctions.append((mod.zeroCheck,x.v))
-	def zeroCheck(var:np.ndarray) -> bool:
-		for x in checkFunctions:
-			if not x[0](np.array([var[i+3] for i in x[1]])):
-				return False
-		return True
-	return zeroCheck
-
-def generateGuess(bounds:np.ndarray,zeroCheck:Callable[[np.ndarray],bool],rng:np.random.Generator,guess_G:bool=False,g_value:float=0) -> np.ndarray:
+def generateGuess(bounds:np.ndarray,zeroCheck:Callable[[np.ndarray],bool],rng:np.random.Generator) -> np.ndarray:
 	"""
 	generateGuess creates a random guess based on bounds
 
@@ -78,7 +51,6 @@ def generateGuess(bounds:np.ndarray,zeroCheck:Callable[[np.ndarray],bool],rng:np
 		if zeroCheck(temp): invalid = False
 		else: counter += 1
 		if counter > 1000: raise(TypeError('Unable to generate valid guess'))
-	if not guess_G: temp[0] = g_value
 	return temp
 
 
@@ -127,9 +99,9 @@ def basicDiffEvo(input_population:np.ndarray,mutation:float,crossover:float,inpu
 		count = 0
 		while invalid:
 			a,b,c = i,i,i
-			while a == i: a = rng.integers(0,pop_count-1)
-			while b == i or b == a: b = rng.integers(0,pop_count-1)
-			while c == i or c == b or c == a: c = rng.integers(0,pop_count-1)
+			while a == i: a = rng.integers(0,pop_count)
+			while b == i or b == a: b = rng.integers(0,pop_count)
+			while c == i or c == b or c == a: c = rng.integers(0,pop_count)
 
 			cr = np.arange(n_param)[np.array([x < crossover for x in rng.uniform(size=n_param)])]
 			temp = differential_evo_core(np.copy(population[i]),population[a],population[b],population[c],mutation,cr,bounds)
