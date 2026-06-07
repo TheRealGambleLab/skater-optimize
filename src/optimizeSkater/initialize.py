@@ -64,42 +64,6 @@ def get_intervals(start,stop,crit_points,window_size):
 			output.append([crit[i-1],crit[i]])
 	return output
 
-def initialize_mask(gene:SkaterData,config:dict) -> np.ndarray:
-	# Get list of critpoints (mask boundry positions)
-	n_nts = len(gene.cov[0])
-	crits = np.unique([i[0] for i in gene.introns.keys()] + [i[1] for i in gene.introns.keys()] + [i for i in gene.cps] + [0,n_nts])
-
-	# Break into smaller windows as needed
-	window_size = int(config['initialize']['window_size'])
-	filter_intervals = []
-	for start, stop in zip(crits[:-1], crits[1:]):
-		filter_intervals.extend(get_intervals(int(start), int(stop), crits.tolist(), window_size))
-	
-	# Apply variance filter to windows
-	beta = np.array(config['experimental']['beta'])
-	temp_cov = np.transpose(gene.cov) * beta
-	valid_nt = np.zeros(n_nts,dtype=bool)
-
-	for start, stop in filter_intervals:
-		local_cov = temp_cov[start:stop]
-		local_var = np.var(local_cov,1)
-		avg = np.average(local_var)
-		valid_nt[start:stop] = local_var >= avg
-
-	# Mask starting window
-	tss_mask = int(config['initialize']['mask'])
-	valid_nt[:tss_mask] = False
-
-	# Include only every Nth nucleotide
-	nt_step = int(config['initialize']['nt_step'])
-	mask = np.zeros(n_nts, dtype=bool)
-	for start, stop in filter_intervals:
-		nts = np.arange(start, stop)
-		nts = nts[valid_nt[nts]][::nt_step]
-		mask[nts] = True
-
-	return mask
-
 def initialize_intervals(start:np.ndarray,stop:np.ndarray,subgroup:list[tuple[int,int,int]],basic:list[tuple[int,int,int]],cleave:list[tuple[int,int]]) -> Intervals:
 	local_introns = subgroup + basic	
 
@@ -359,7 +323,9 @@ def initialize(config:dict,gene_path:Path,bound:Bounds=Bounds()) -> tuple[Optimi
 	timepoint_weights = np.ones(len(time))
 
 	# Initialize mask properties
-	mask = initialize_mask(gene,config)
+	mask = np.ones(len(gene.cov[0]),dtype=bool)
+	tss_mask = int(config['initialize']['mask'])
+	mask[:tss_mask] = False
 
 	# Initialize main properties
 	zeroCheck, event_list = initialize_gene(gene,config)
