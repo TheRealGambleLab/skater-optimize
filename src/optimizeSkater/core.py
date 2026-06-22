@@ -27,12 +27,13 @@ class Junctions:
 	timepoint:float # timepoint for sample
 	weight:float # weight for this junction
 	event_code:str # identity of this event
+	spliceout_distance:int # distance from 3' splice site to require intervening introns spliced out
 	v:np.ndarray # array of idx of parameters needed for optimization
 	crit:np.ndarray # array of critpoints
 	f_vi: Callable[[np.ndarray],np.ndarray] # (param[v]) -> vi
 	f_dr: Callable[[np.ndarray,np.ndarray,np.ndarray],np.ndarray] # (param[v],vi,tau[crit]) -> dr
 	f_delta: Callable[[np.ndarray],np.ndarray] # (tau[crit]) -> d
-	f_jct: Callable[[np.ndarray,np.ndarray,np.ndarray,float,float,float,np.ndarray,np.ndarray,np.ndarray,np.ndarray,float,float],np.ndarray] #(nt,tau,crit,param[0],param[1],param[2],param[v],d,vi,dr,mature,time) -> jct
+	f_jct: Callable[[np.ndarray,np.ndarray,np.ndarray,float,float,float,np.ndarray,np.ndarray,np.ndarray,np.ndarray,float,float,int],np.ndarray] #(nt,tau,crit,param[0],param[1],param[2],param[v],d,vi,dr,mature,time,spliceout_distance) -> jct
 
 @dataclass
 class Event:
@@ -144,7 +145,7 @@ def calc_score(parameters:np.ndarray,props:RssProperties) -> float:
 		# Iterate through each junction
 		for y in x.jct:
 			timepoint_idx = np.searchsorted(props.timepoints, y.timepoint) 
-			p = y.f_jct(y.pos,tau,y.crit,parameters[0],parameters[1],parameters[2],parameters[y.v],delta,vi,dr,mature[timepoint_idx],y.timepoint)
+			p = y.f_jct(y.pos,tau,y.crit,parameters[0],parameters[1],parameters[2],parameters[y.v],delta,vi,dr,mature[timepoint_idx],y.timepoint,y.spliceout_distance)
 			if props.likelihood:
 				# Binomial distribution: prob = (p ** x) * (1 - p) ** (1 - x)
 				prob = (p**y.status)*((1-p)**(1-y.status))
@@ -210,7 +211,7 @@ def model_jct(parameters:np.ndarray,props:RssProperties) -> dict[tuple[int,int],
 	# Allocate junction arrays
 	jct:dict[tuple[int,int],tuple[np.ndarray,list[np.ndarray]]] = {}
 	for i,j in jct_max_pos.items():
-		pos = np.arange(i[1],j)
+		pos = np.arange(i[1],j+1)
 		jct[i] = (pos,[pos*np.nan for _ in range(len(props.timepoints))])
 
 
@@ -226,7 +227,7 @@ def model_jct(parameters:np.ndarray,props:RssProperties) -> dict[tuple[int,int],
 			timepoint_idx = np.searchsorted(props.timepoints, y.timepoint) 
 
 			local_pos = jct[(y.start,y.stop)][0]
-			p = y.f_jct(local_pos,tau,y.crit,parameters[0],parameters[1],parameters[2],parameters[y.v],delta,vi,dr,mature[timepoint_idx],y.timepoint)
+			p = y.f_jct(local_pos,tau,y.crit,parameters[0],parameters[1],parameters[2],parameters[y.v],delta,vi,dr,mature[timepoint_idx],y.timepoint,y.spliceout_distance)
 			jct[(y.start,y.stop)][1][timepoint_idx][:] = p
 
 	return jct

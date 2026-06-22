@@ -81,14 +81,14 @@ def initialize_intervals(start:np.ndarray,stop:np.ndarray,subgroup:list[tuple[in
 	f_vi: Callable[[np.ndarray],np.ndarray] = mod.calculateVI
 	f_dr: Callable[[np.ndarray,np.ndarray,np.ndarray],np.ndarray] = mod.calculateDR
 	f_delta: Callable[[np.ndarray],np.ndarray] = mod.calculateDelta
-	f_cov: Callable[[np.ndarray,np.ndarray,np.ndarray,float,float,float,np.ndarray,np.ndarray,np.ndarray,np.ndarray,float,float]] = mod.coverage
+	f_cov: Callable[[np.ndarray,np.ndarray,np.ndarray,float,float,float,np.ndarray,np.ndarray,np.ndarray,np.ndarray,float,float],np.ndarray] = mod.coverage
 
 	# Define weight algorithm for timepoint
 	weight = 1.0
 
 	return Intervals(start,stop,weight,event_code,local_v,local_c,f_vi,f_dr,f_delta,f_cov)
 
-def initialize_junctions(intron:tuple[int,int],position:np.ndarray,status:np.ndarray,timepoint:float,grouped_introns:dict[tuple[int,int],list[tuple[int,int,int]]],basic:list[tuple[int,int,int]],cleave:list[tuple[int,int]]) -> list[Junctions]:
+def initialize_junctions(intron:tuple[int,int],position:np.ndarray,status:np.ndarray,timepoint:float,grouped_introns:dict[tuple[int,int],list[tuple[int,int,int]]],basic:list[tuple[int,int,int]],cleave:list[tuple[int,int]],spliceout_distance:int) -> list[Junctions]:
 	logger = logging.getLogger()
 	# Sort groups by position
 	groups =  [i for i in grouped_introns.keys()]
@@ -145,7 +145,7 @@ def initialize_junctions(intron:tuple[int,int],position:np.ndarray,status:np.nda
 			f_vi:Callable[[np.ndarray],np.ndarray] = mod.calculateVI
 			f_dr:Callable[[np.ndarray,np.ndarray,np.ndarray],np.ndarray] = mod.calculateDR
 			f_delta: Callable[[np.ndarray],np.ndarray] = mod.calculateDelta
-			f_jct: Callable[[np.ndarray,np.ndarray,np.ndarray,float,float,float,np.ndarray,np.ndarray,np.ndarray,np.ndarray,float,float]] = getattr(mod,jct_str)
+			f_jct: Callable[[np.ndarray,np.ndarray,np.ndarray,float,float,float,np.ndarray,np.ndarray,np.ndarray,np.ndarray,float,float,int],np.ndarray] = getattr(mod,jct_str)
 
 			# Get local v index
 			local_v = np.unique([j[2] for j in local_introns] + [j[1] for j in cleave]) + 4
@@ -157,7 +157,7 @@ def initialize_junctions(intron:tuple[int,int],position:np.ndarray,status:np.nda
 			weight = 1.0
 
 			# Add junction to junction list
-			jct = Junctions(intron[0],intron[1],pos_sorted[idx],status_sorted[idx],timepoint,weight,event_code,local_v,local_c,f_vi,f_dr,f_delta,f_jct)
+			jct = Junctions(intron[0],intron[1],pos_sorted[idx],status_sorted[idx],timepoint,weight,event_code,spliceout_distance,local_v,local_c,f_vi,f_dr,f_delta,f_jct)
 			junction_list.append(jct)
 
 			# Update unassiged_positions
@@ -200,7 +200,7 @@ def initialize_junctions(intron:tuple[int,int],position:np.ndarray,status:np.nda
 		f_vi:Callable[[np.ndarray],np.ndarray] = mod.calculateVI
 		f_dr:Callable[[np.ndarray,np.ndarray,np.ndarray],np.ndarray] = mod.calculateDR
 		f_delta: Callable[[np.ndarray],np.ndarray] = mod.calculateDelta
-		f_jct: Callable[[np.ndarray,np.ndarray,np.ndarray,float,float,float,np.ndarray,np.ndarray,np.ndarray,np.ndarray,float,float]] = getattr(mod,jct_str)
+		f_jct: Callable[[np.ndarray,np.ndarray,np.ndarray,float,float,float,np.ndarray,np.ndarray,np.ndarray,np.ndarray,float,float,int],np.ndarray] = getattr(mod,jct_str)
 
 		# Get local v index
 		local_v = np.sort([-1] + [i[2] for i in local_introns] + [i[1] for i in cleave]) + 4
@@ -212,7 +212,7 @@ def initialize_junctions(intron:tuple[int,int],position:np.ndarray,status:np.nda
 		weight = 1.0
 
 		# Add junction to junction list
-		jct = Junctions(intron[0],intron[1],pos_sorted[idx],status_sorted[idx],timepoint,weight,event_code,local_v,local_c,f_vi,f_dr,f_delta,f_jct)
+		jct = Junctions(intron[0],intron[1],pos_sorted[idx],status_sorted[idx],timepoint,weight,event_code,spliceout_distance,local_v,local_c,f_vi,f_dr,f_delta,f_jct)
 		junction_list.append(jct)
 
 		# Update unassiged_positions
@@ -290,7 +290,7 @@ def initialize_gene(gene:SkaterData,config:dict) -> tuple[Callable[[np.ndarray],
 		for j,t in enumerate(np.array(config['experimental']['times'])):
 			pos = x[j][0]
 			status = x[j][1]
-			jct = initialize_junctions(i,pos,status,t,grouped_introns,basic,cleave)
+			jct = initialize_junctions(i,pos,status,t,grouped_introns,basic,cleave,config['parser']['spliceout_distance'])
 			junctions.extend(jct)
 
 	# Group Junctions and intervals
