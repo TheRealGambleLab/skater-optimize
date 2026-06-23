@@ -59,7 +59,7 @@ def _fixed_likelihood_component(props:'RssProperties') -> float:
 	for x in props.events:
 		for y in x.cov:
 			# Get nucleotides used in optimizer
-			nts = np.concat([np.arange(i,j) for i,j in zip(y.start,y.stop)])
+			nts = np.concatenate([np.arange(i,j) for i,j in zip(y.start,y.stop)])
 
 			# Mask skipped nucleotides
 			nts = nts[props.mask[nts]]
@@ -128,7 +128,7 @@ def calc_score(parameters:np.ndarray,props:RssProperties) -> float:
 		# Iterate through each interval
 		for y in x.cov:
 			# Get nucleotides to interrogate
-			nts = np.concat([np.arange(i,j) for i,j in zip(y.start,y.stop)])
+			nts = np.concatenate([np.arange(i,j) for i,j in zip(y.start,y.stop)])
 
 			# Mask skipped nucleotides
 			nts = nts[props.mask[nts]]
@@ -178,7 +178,7 @@ def model_cov(parameters:np.ndarray,props:RssProperties) ->np.ndarray:
 		# Iterate through each interval
 		for y in x.cov:
 			# Get nucleotides to interrogate
-			nts = np.concat([np.arange(i,j) for i,j in zip(y.start,y.stop)])
+			nts = np.concatenate([np.arange(i,j) for i,j in zip(y.start,y.stop)])
 
 			# Calculate coverage for each timepoint
 			for i,t in enumerate(props.timepoints):
