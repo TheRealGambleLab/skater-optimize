@@ -311,6 +311,7 @@ def initialize(config:dict,gene_path:Path,bound:Bounds=Bounds()) -> tuple[Optimi
 	# Read experimental properties
 	gamma = np.array(config['experimental']['gamma'])
 	beta = np.array(config['experimental']['beta'])
+	alpha = float(config['experimental']['alpha'])
 	time = np.array(config['experimental']['times'])
 
 	# Get parameter bounds
@@ -331,7 +332,7 @@ def initialize(config:dict,gene_path:Path,bound:Bounds=Bounds()) -> tuple[Optimi
 	zeroCheck, event_list = initialize_gene(gene,config)
 
 	# Gather RssProperties
-	rss_prop = RssProperties(time,gamma,beta,timepoint_weights,gene.cov,mask,event_list,unreleased_bool,likelihood_bool)
+	rss_prop = RssProperties(time,gamma,beta,timepoint_weights,gene.cov,mask,event_list,unreleased_bool,likelihood_bool,alpha)
 
 	# Get save parameters
 	temp_introns = [x for x in gene.introns.keys()]
