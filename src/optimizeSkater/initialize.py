@@ -13,6 +13,53 @@ from formats.events import overlap, get_event_code
 from .evolve import getBounds
 from .core import Intervals, Junctions, Event, RssProperties
 
+def getEmpirics(gene:SkaterData,timepoints:np.ndarray,introns:list[tuple[int,int]]) -> np.ndarray:
+	# Allocate array for empirics
+	empirics = np.full(4+len(introns)+len(gene.cps)+len(timepoints),np.nan,dtype=float)
+
+	# Splicing: total number of junctional reads.
+	splice_start = 4
+	for idx,i in enumerate(introns):
+		empirics[splice_start+idx] = sum(float(len(pos)) for pos,_ in gene.introns[i])
+
+	# Cleavage: distance past CPS.
+	cleave_start = splice_start + len(introns)
+	for idx,c in enumerate(gene.cps):
+		empirics[cleave_start+idx] = len(gene.cov[0]) - c
+
+	# Find coordinates of constitutive exonic and nascent
+	constitutive_exonic = np.ones(len(gene.cov[0]),dtype=bool)
+	constitutive_nascent = np.zeros(len(gene.cov[0]),dtype=bool)
+
+	# Trim by cps
+	constitutive_exonic[min(gene.cps):] = False
+
+	# Trim by introns
+	for start,stop in introns:
+		constitutive_exonic[start:stop] = False
+
+	# Constitutive nascent positions are segments that are always intronic.
+	crit = sorted(set([0,len(gene.cov[0])] + list(gene.cps) + [x for i in introns for x in i]))
+	for start,stop in zip(crit[:-1],crit[1:]):
+		open_here = [i for i in introns if i[0] == start]
+		close_next = [i for i in introns if i[1] == stop]
+		if any(i in close_next for i in open_here):
+			constitutive_nascent[start:stop] = True
+	constitutive_nascent[max(gene.cps):] = True
+
+	# Elongation: total constitutive intronic coverage in the matching timepoint.
+	elongation_start = cleave_start + len(gene.cps)
+	for idx in range(len(timepoints)-2):
+		empirics[elongation_start+idx] = float(np.sum(gene.cov[idx+1,constitutive_nascent]))/np.sum(constitutive_nascent)
+
+	empirics[3] = float(np.sum(gene.cov[0,constitutive_nascent]))/np.sum(constitutive_nascent)
+	empirics[2] = float(np.sum(gene.cov[-1,constitutive_nascent]))/np.sum(constitutive_nascent)
+
+	# Contamination: total constitutive exonic coverage in 0 timepoint.
+	empirics[-1] = float(np.sum(gene.cov[0,constitutive_exonic]))/np.sum(constitutive_exonic)
+
+	return empirics
+
 def get_groups(introns:list[tuple[int,int]],cps:list[int]) -> tuple[dict[tuple[int,int],list[tuple[int,int,int]]],list[tuple[int,int,int]],list[tuple[int,int]]]:
 	# Sort introns
 	introns.sort(key=lambda x: (x[1],x[0]))
@@ -348,5 +395,6 @@ def initialize(config:dict,gene_path:Path,bound:Bounds=Bounds()) -> tuple[Optimi
 		tes.sort(reverse=True)
 		introns = [(gene.tss-x[1],gene.tss-x[0]) for x in temp_introns]
 	downstream = len(gene.cov[0]) - max(gene.cps)
-	gene_prop = OptimizerSolution(gene.gene,gene.chrom,gene.strand,tss,tes,downstream,introns,-1,0,np.nan,'',np.array([]))
+	empirics = getEmpirics(gene,time,temp_introns)
+	gene_prop = OptimizerSolution(gene.gene,gene.chrom,gene.strand,tss,tes,downstream,introns,-1,0,np.nan,'',np.array([]),empirics)
 	return gene_prop,bounds,zeroCheck,rss_prop
