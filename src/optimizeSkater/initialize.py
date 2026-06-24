@@ -111,7 +111,7 @@ def get_intervals(start,stop,crit_points,window_size):
 			output.append([crit[i-1],crit[i]])
 	return output
 
-def initialize_intervals(start:np.ndarray,stop:np.ndarray,subgroup:list[tuple[int,int,int]],basic:list[tuple[int,int,int]],cleave:list[tuple[int,int]]) -> Intervals:
+def initialize_intervals(start:np.ndarray,stop:np.ndarray,subgroup:list[tuple[int,int,int]],basic:list[tuple[int,int,int]],cleave:list[tuple[int,int]]) -> tuple[Intervals,tuple[Callable[[np.ndarray], bool],np.ndarray]]:
 	local_introns = subgroup + basic	
 
 	# Get local v index
@@ -125,6 +125,7 @@ def initialize_intervals(start:np.ndarray,stop:np.ndarray,subgroup:list[tuple[in
 
 	# Load functions
 	mod = import_module(event_code)
+	f_z:Callable[[np.ndarray],bool] = mod.zeroCheck
 	f_vi: Callable[[np.ndarray],np.ndarray] = mod.calculateVI
 	f_dr: Callable[[np.ndarray,np.ndarray,np.ndarray],np.ndarray] = mod.calculateDR
 	f_delta: Callable[[np.ndarray],np.ndarray] = mod.calculateDelta
@@ -133,9 +134,9 @@ def initialize_intervals(start:np.ndarray,stop:np.ndarray,subgroup:list[tuple[in
 	# Define weight algorithm for timepoint
 	weight = 1.0
 
-	return Intervals(start,stop,weight,event_code,local_v,local_c,f_vi,f_dr,f_delta,f_cov)
+	return Intervals(start,stop,weight,event_code,local_v,local_c,f_vi,f_dr,f_delta,f_cov), (f_z, local_v)
 
-def initialize_junctions(intron:tuple[int,int],position:np.ndarray,status:np.ndarray,timepoint:float,grouped_introns:dict[tuple[int,int],list[tuple[int,int,int]]],basic:list[tuple[int,int,int]],cleave:list[tuple[int,int]],spliceout_distance:int) -> list[Junctions]:
+def initialize_junctions(intron:tuple[int,int],position:np.ndarray,status:np.ndarray,timepoint:float,grouped_introns:dict[tuple[int,int],list[tuple[int,int,int]]],basic:list[tuple[int,int,int]],cleave:list[tuple[int,int]],spliceout_distance:int) -> tuple[list[Junctions],list[tuple[Callable[[np.ndarray], bool],np.ndarray]]]:
 	logger = logging.getLogger()
 	# Sort groups by position
 	groups =  [i for i in grouped_introns.keys()]
@@ -156,6 +157,7 @@ def initialize_junctions(intron:tuple[int,int],position:np.ndarray,status:np.nda
 	local_introns = [i for i in basic] # Add basic introns
 	unassigned_positions = np.ones(len(pos_sorted),dtype=bool)
 	junction_list = []
+	zerocheck_list = []
 
 	# Check if intron is basic (i.e. its first interval MAY NOT BE IN A GROUP).
 	if intron in [(i[0],i[1]) for i in basic]:
@@ -186,13 +188,18 @@ def initialize_junctions(intron:tuple[int,int],position:np.ndarray,status:np.nda
 			try: mod = import_module(event_code)
 			except ModuleNotFoundError: 
 				logger.debug(f'Missing module {event_code}')
-				return junction_list
+				return junction_list, zerocheck_list
 
 			# Get functions from module
-			f_vi:Callable[[np.ndarray],np.ndarray] = mod.calculateVI
-			f_dr:Callable[[np.ndarray,np.ndarray,np.ndarray],np.ndarray] = mod.calculateDR
-			f_delta: Callable[[np.ndarray],np.ndarray] = mod.calculateDelta
-			f_jct: Callable[[np.ndarray,np.ndarray,np.ndarray,float,float,float,np.ndarray,np.ndarray,np.ndarray,np.ndarray,float,float,int],np.ndarray] = getattr(mod,jct_str)
+			try:
+				f_z:Callable[[np.ndarray],bool] = mod.zeroCheck
+				f_vi:Callable[[np.ndarray],np.ndarray] = mod.calculateVI
+				f_dr:Callable[[np.ndarray,np.ndarray,np.ndarray],np.ndarray] = mod.calculateDR
+				f_delta: Callable[[np.ndarray],np.ndarray] = mod.calculateDelta
+				f_jct: Callable[[np.ndarray,np.ndarray,np.ndarray,float,float,float,np.ndarray,np.ndarray,np.ndarray,np.ndarray,float,float,int],np.ndarray] = getattr(mod,jct_str)
+			except AttributeError:
+				logger.debug(f'Incomplete module {event_code}')
+				return junction_list, zerocheck_list
 
 			# Get local v index
 			local_v = np.unique([j[2] for j in local_introns] + [j[1] for j in cleave]) + 4
@@ -206,6 +213,9 @@ def initialize_junctions(intron:tuple[int,int],position:np.ndarray,status:np.nda
 			# Add junction to junction list
 			jct = Junctions(intron[0],intron[1],pos_sorted[idx],status_sorted[idx],timepoint,weight,event_code,spliceout_distance,local_v,local_c,f_vi,f_dr,f_delta,f_jct)
 			junction_list.append(jct)
+
+			# Get new zerochecker
+			zerocheck_list.append((f_z,local_v))
 
 			# Update unassiged_positions
 			unassigned_positions[idx] = False
@@ -244,10 +254,14 @@ def initialize_junctions(intron:tuple[int,int],position:np.ndarray,status:np.nda
 			break
 
 		# Get functions from module
-		f_vi:Callable[[np.ndarray],np.ndarray] = mod.calculateVI
-		f_dr:Callable[[np.ndarray,np.ndarray,np.ndarray],np.ndarray] = mod.calculateDR
-		f_delta: Callable[[np.ndarray],np.ndarray] = mod.calculateDelta
-		f_jct: Callable[[np.ndarray,np.ndarray,np.ndarray,float,float,float,np.ndarray,np.ndarray,np.ndarray,np.ndarray,float,float,int],np.ndarray] = getattr(mod,jct_str)
+		try:
+			f_vi:Callable[[np.ndarray],np.ndarray] = mod.calculateVI
+			f_dr:Callable[[np.ndarray,np.ndarray,np.ndarray],np.ndarray] = mod.calculateDR
+			f_delta: Callable[[np.ndarray],np.ndarray] = mod.calculateDelta
+			f_jct: Callable[[np.ndarray,np.ndarray,np.ndarray,float,float,float,np.ndarray,np.ndarray,np.ndarray,np.ndarray,float,float,int],np.ndarray] = getattr(mod,jct_str)
+		except AttributeError:
+			logger.debug(f'Incomplete module {event_code}')
+			break
 
 		# Get local v index
 		local_v = np.sort([-1] + [i[2] for i in local_introns] + [i[1] for i in cleave]) + 4
@@ -262,10 +276,13 @@ def initialize_junctions(intron:tuple[int,int],position:np.ndarray,status:np.nda
 		jct = Junctions(intron[0],intron[1],pos_sorted[idx],status_sorted[idx],timepoint,weight,event_code,spliceout_distance,local_v,local_c,f_vi,f_dr,f_delta,f_jct)
 		junction_list.append(jct)
 
+		# Get new zerochecker
+		zerocheck_list.append((f_z,local_v))
+
 		# Update unassiged_positions
 		unassigned_positions[idx] = False
 
-	return junction_list
+	return junction_list, zerocheck_list
 
 def initialize_events(intervals:list[Intervals],junctions:list[Junctions]) -> list[Event]:
 	# Initialize a dictionary of Events keyed by tuple[event_code,v,critpoints,f_vi,f_dr,f_delta]
@@ -285,14 +302,7 @@ def initialize_events(intervals:list[Intervals],junctions:list[Junctions]) -> li
 
 	return list(grouped_events.values())
 
-def initialize_zerocheck(event_list:list[Event]) -> Callable[[np.ndarray],bool]:
-	# Get list of zeroCheck functions for each event
-	check_functions:list[tuple[Callable[[np.ndarray],bool],np.ndarray]] = []
-	for x in event_list:
-		mod = import_module(x.event_code)
-		f_zero:Callable[[np.ndarray],bool] = mod.zeroCheck
-		check_functions.append((f_zero,x.v))
-
+def initialize_zerocheck(check_functions:list[tuple[Callable[[np.ndarray],bool],np.ndarray]]) -> Callable[[np.ndarray],bool]:
 	# Return zeroCheck closure
 	def zeroCheck(var:np.ndarray) -> bool:
 		for f_zero, idx in check_functions:
@@ -317,6 +327,7 @@ def initialize_gene(gene:SkaterData,config:dict) -> tuple[Callable[[np.ndarray],
 	# Allocate arrays for zeroCheckers, intervals, and junctions
 	intervals:list[Intervals] = []
 	junctions:list[Junctions] = []
+	zero_checkers:list[tuple[Callable[[np.ndarray],bool], np.ndarray]] = []
 
 	# Initialize Intervals
 	basic_starts = []
@@ -327,24 +338,27 @@ def initialize_gene(gene:SkaterData,config:dict) -> tuple[Callable[[np.ndarray],
 			basic_starts.append(start)
 			basic_stops.append(stop)
 			continue
-		i = initialize_intervals(np.array([start]),np.array([stop]),grouped_introns[(start,stop)],basic,cleave)
+		i,z = initialize_intervals(np.array([start]),np.array([stop]),grouped_introns[(start,stop)],basic,cleave)
 		intervals.append(i)
-	i = initialize_intervals(np.array(basic_starts),np.array(basic_stops),[],basic,cleave)
+		zero_checkers.append(z)
+	i,z = initialize_intervals(np.array(basic_starts),np.array(basic_stops),[],basic,cleave)
 	intervals.append(i)
+	zero_checkers.append(z)
 
 	# Initialize Junctions
 	for i,x in gene.introns.items():
 		for j,t in enumerate(np.array(config['experimental']['times'])):
 			pos = x[j][0]
 			status = x[j][1]
-			jct = initialize_junctions(i,pos,status,t,grouped_introns,basic,cleave,config['parser']['spliceout_distance'])
+			jct,z = initialize_junctions(i,pos,status,t,grouped_introns,basic,cleave,config['parser']['spliceout_distance'])
 			junctions.extend(jct)
+			zero_checkers.extend(z)
 
 	# Group Junctions and intervals
 	event_list = initialize_events(intervals,junctions)
 
 	# Define zero_checker functions
-	zero_checker = initialize_zerocheck(event_list)
+	zero_checker = initialize_zerocheck(zero_checkers)
 
 	return zero_checker,event_list
 
