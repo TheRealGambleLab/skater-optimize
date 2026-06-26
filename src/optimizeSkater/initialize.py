@@ -255,6 +255,7 @@ def initialize_junctions(intron:tuple[int,int],position:np.ndarray,status:np.nda
 
 		# Get functions from module
 		try:
+			f_z:Callable[[np.ndarray],bool] = mod.zeroCheck
 			f_vi:Callable[[np.ndarray],np.ndarray] = mod.calculateVI
 			f_dr:Callable[[np.ndarray,np.ndarray,np.ndarray],np.ndarray] = mod.calculateDR
 			f_delta: Callable[[np.ndarray],np.ndarray] = mod.calculateDelta
