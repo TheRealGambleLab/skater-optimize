@@ -80,13 +80,14 @@ class RssProperties:
 	unreleased: bool # include unreleased polymerases in mature mRNA fraction
 	likelihood: bool # Use likelihood instead of RSS
 	alpha:float=0.31 # Drosophila exon/intron ratio
+	nt_step:int=1 # nucleotide bin size for tau calculations
 	fixed:float = field(init=False) # Fixed component of likelihood
 
 	def __post_init__(self) -> None:
 		self.fixed = _fixed_likelihood_component(self) if self.likelihood else 0.0
 
 @njit(cache = True)
-def getTau(polRate:np.ndarray,times:np.ndarray,nts:np.ndarray) -> np.ndarray:
+def getTau(polRate:np.ndarray,times:np.ndarray,nts:np.ndarray,nt_step:int=1) -> np.ndarray:
 	output = np.zeros(len(nts),float)
 	polRate_local = np.append(polRate,polRate[-1])
 	speedZone = 0
@@ -102,6 +103,12 @@ def getTau(polRate:np.ndarray,times:np.ndarray,nts:np.ndarray) -> np.ndarray:
 				elapsed += times[speedZone+1]-times[speedZone]
 				passed += polRate_local[speedZone]*(times[speedZone+1]-times[speedZone])
 				speedZone += 1
+	if nt_step > 1:
+		bin_start = 0
+		while bin_start < len(nts):
+			bin_stop = min(bin_start+nt_step,len(nts))
+			output[bin_start:bin_stop] = np.average(output[bin_start:bin_stop])
+			bin_start = bin_stop
 	return output
 
 def calc_score(parameters:np.ndarray,props:RssProperties) -> float:
@@ -113,7 +120,7 @@ def calc_score(parameters:np.ndarray,props:RssProperties) -> float:
 		mature = (props.gamma-props.alpha)/(max(props.gamma)-props.alpha)*parameters[-1]
 
 	# Calculate time2nucleotide
-	tau = getTau(parameters[-len(props.timepoints):-2], props.timepoints, np.arange(len(props.cov[0])))
+	tau = getTau(parameters[-len(props.timepoints):-2], props.timepoints, np.arange(len(props.cov[0])), props.nt_step)
 
 	# Calcluate scores
 	score = 0.0
@@ -164,7 +171,7 @@ def model_cov(parameters:np.ndarray,props:RssProperties) ->np.ndarray:
 		mature = (props.gamma-props.alpha)/(max(props.gamma)-props.alpha)*parameters[-1]
 
 	# Calculate time2nucleotide
-	tau = getTau(parameters[-len(props.timepoints):-2], props.timepoints, np.arange(len(props.cov[0])))
+	tau = getTau(parameters[-len(props.timepoints):-2], props.timepoints, np.arange(len(props.cov[0])), props.nt_step)
 
 	# Allocate coverage and junctional arrays
 	cov = np.ones((len(props.timepoints),len(props.cov[0])))*np.nan
@@ -196,7 +203,7 @@ def model_jct(parameters:np.ndarray,props:RssProperties) -> dict[tuple[int,int],
 		mature = (props.gamma-props.alpha)/(max(props.gamma)-props.alpha)*parameters[-1]
 
 	# Calculate time2nucleotide
-	tau = getTau(parameters[-len(props.timepoints):-2], props.timepoints, np.arange(len(props.cov[0])))
+	tau = getTau(parameters[-len(props.timepoints):-2], props.timepoints, np.arange(len(props.cov[0])), props.nt_step)
 	
 	# Determine final position of junctional arrays
 	jct_max_pos:dict[tuple[int,int],int] = {}
