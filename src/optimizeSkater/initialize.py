@@ -202,7 +202,7 @@ def initialize_junctions(intron:tuple[int,int],position:np.ndarray,status:np.nda
 				return junction_list, zerocheck_list
 
 			# Get local v index
-			local_v = np.unique([j[2] for j in local_introns] + [j[1] for j in cleave]) + 4
+			local_v = np.sort([-1] + [j[2] for j in local_introns] + [j[1] for j in cleave]) + 4
 
 			# Get local crticical point index
 			local_c = np.unique([0] + [j[0] for j in local_introns] + [j[1] for j in local_introns] + [j[0] for j in cleave])
