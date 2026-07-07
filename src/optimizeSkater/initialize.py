@@ -136,7 +136,7 @@ def initialize_intervals(start:np.ndarray,stop:np.ndarray,subgroup:list[tuple[in
 
 	return Intervals(start,stop,weight,event_code,local_v,local_c,f_vi,f_dr,f_delta,f_cov), (f_z, local_v)
 
-def initialize_junctions(intron:tuple[int,int],position:np.ndarray,status:np.ndarray,timepoint:float,grouped_introns:dict[tuple[int,int],list[tuple[int,int,int]]],basic:list[tuple[int,int,int]],cleave:list[tuple[int,int]],spliceout_distance:int) -> tuple[list[Junctions],list[tuple[Callable[[np.ndarray], bool],np.ndarray]]]:
+def initialize_junctions(intron:tuple[int,int],position:np.ndarray,status:np.ndarray,timepoint:float,grouped_introns:dict[tuple[int,int],list[tuple[int,int,int]]],basic:list[tuple[int,int,int]],cleave:list[tuple[int,int]],spliceout_distance:int,max_nt:int) -> tuple[list[Junctions],list[tuple[Callable[[np.ndarray], bool],np.ndarray]]]:
 	logger = logging.getLogger()
 	# Sort groups by position
 	groups =  [i for i in grouped_introns.keys()]
@@ -147,6 +147,13 @@ def initialize_junctions(intron:tuple[int,int],position:np.ndarray,status:np.nda
 	sort_idx = np.argsort(position)
 	pos_sorted = position[sort_idx]
 	status_sorted = status[sort_idx]
+
+	# Trim junction positions by tau
+	in_bounds = np.logical_and(pos_sorted >= 0, pos_sorted < max_nt)
+	if not np.all(in_bounds):
+		logger.debug(f'Filtered {np.sum(~in_bounds)} out-of-bounds junction positions for {intron} at time {timepoint}')
+	pos_sorted = pos_sorted[in_bounds]
+	status_sorted = status_sorted[in_bounds]
 
 	# Screen positions past CPS in first timepoint
 	if timepoint == 0:
@@ -351,7 +358,7 @@ def initialize_gene(gene:SkaterData,config:dict) -> tuple[Callable[[np.ndarray],
 		for j,t in enumerate(np.array(config['experimental']['times'])):
 			pos = x[j][0]
 			status = x[j][1]
-			jct,z = initialize_junctions(i,pos,status,t,grouped_introns,basic,cleave,config['parser']['spliceout_distance'])
+			jct,z = initialize_junctions(i,pos,status,t,grouped_introns,basic,cleave,config['parser']['spliceout_distance'],len(gene.cov[0]))
 			junctions.extend(jct)
 			zero_checkers.extend(z)
 
