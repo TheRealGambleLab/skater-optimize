@@ -13,6 +13,9 @@ from formats.events import overlap, get_event_code
 from .evolve import getBounds
 from .core import Intervals, Junctions, Event, RssProperties
 
+def get_constitutive_introns(grouped_introns:dict[tuple[int,int],list[tuple[int,int,int]]]) -> set[tuple[int,int]]:
+	return {(start,stop) for (start,stop),introns in grouped_introns.items() if len(introns) == 1 and (introns[0][0],introns[0][1]) == (start,stop)}
+
 def getEmpirics(gene:SkaterData,timepoints:np.ndarray,introns:list[tuple[int,int]]) -> np.ndarray:
 	# Allocate array for empirics
 	empirics = np.full(4+len(introns)+len(gene.cps)+len(timepoints),np.nan,dtype=float)
@@ -319,7 +322,7 @@ def initialize_zerocheck(check_functions:list[tuple[Callable[[np.ndarray],bool],
 		return True
 	return zeroCheck
 
-def initialize_gene(gene:SkaterData,config:dict) -> tuple[Callable[[np.ndarray], bool],list[Event]]:
+def initialize_gene(gene:SkaterData,config:dict) -> tuple[Callable[[np.ndarray], bool],list[Event], float]:
 	# Add functions to PATH
 	function_dir = Path(config['files']['function_directory'])
 	sys.path.append(str(function_dir.resolve()))
@@ -368,7 +371,14 @@ def initialize_gene(gene:SkaterData,config:dict) -> tuple[Callable[[np.ndarray],
 	# Define zero_checker functions
 	zero_checker = initialize_zerocheck(zero_checkers)
 
-	return zero_checker,event_list
+	# Calculate constitutively excluded coverage
+	excluded_pos = np.zeros(len(gene.cov[0]),dtype=bool)
+	for i in get_constitutive_introns(grouped_introns): excluded_pos[i[0]:i[1]] = True
+	excluded_pos[max(gene.cps):] = True
+	if np.any(excluded_pos): nascent = np.sum(gene.cov[0][excluded_pos]) / np.sum(excluded_pos)
+	else: nascent = 0
+
+	return zero_checker,event_list, nascent
 
 def initialize(config:dict,gene_path:Path,bound:Bounds=Bounds()) -> tuple[OptimizerSolution,np.ndarray,Callable[[np.ndarray],bool],RssProperties]:
 	logger = logging.getLogger('__main__')
@@ -383,6 +393,10 @@ def initialize(config:dict,gene_path:Path,bound:Bounds=Bounds()) -> tuple[Optimi
 	alpha = float(config['experimental']['alpha'])
 	time = np.array(config['experimental']['times'])
 	nt_step = int(config['initialize']['nt_step'])
+	min_background = float(config['initialize']['min_background'])
+	max_background = float(config['initialize']['max_background'])
+	background_ratio = float(config['initialize']['background_fraction'])
+	junction_error = float(config['initialize']['junction_error'])
 
 	# Get parameter bounds
 	bounds = getBounds(bound,len(gene.introns),len(gene.cps),len(time))
@@ -399,10 +413,11 @@ def initialize(config:dict,gene_path:Path,bound:Bounds=Bounds()) -> tuple[Optimi
 	mask[:tss_mask] = False
 
 	# Initialize main properties
-	zeroCheck, event_list = initialize_gene(gene,config)
+	zeroCheck, event_list, nascent = initialize_gene(gene,config)
+	offset = min(max_background,max(background_ratio*nascent,min_background))*beta[0]
 
 	# Gather RssProperties
-	rss_prop = RssProperties(time,gamma,beta,timepoint_weights,gene.cov,mask,event_list,unreleased_bool,likelihood_bool,alpha,nt_step)
+	rss_prop = RssProperties(time,gamma,beta,timepoint_weights,gene.cov,mask,event_list,unreleased_bool,likelihood_bool,alpha,nt_step,offset,junction_error)
 
 	# Get save parameters
 	temp_introns = [x for x in gene.introns.keys()]

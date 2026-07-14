@@ -1,5 +1,6 @@
 import numpy as np
 import matplotlib
+matplotlib.use('Agg')  # Select the non-interactive backend before pyplot loads.
 import matplotlib.pyplot as plt
 
 from pathlib import Path
@@ -9,8 +10,6 @@ from dataclasses import dataclass
 from formats import SkaterData
 
 from .optimize import ParameterEvolution
-
-matplotlib.use('Agg')  # Set the rendering backend to 'Agg'
 
 @dataclass
 class SegmentWeight:
@@ -86,28 +85,43 @@ def _color_generator():
 	while True:
 		yield next(color_cycle)
 
-def combinedPlot(gene:SkaterData,savename:Path,timepoints:np.ndarray|list[float],model:dict[str,np.ndarray]={},spacing:int=20,gene_label:bool=True,label_introns:bool=False,scale_y_axis:bool=False) -> None:
+def combinedPlot(gene:SkaterData,savename:Path,timepoints:np.ndarray|list[float],model:dict[str,np.ndarray]={},spacing:int=100,gene_label:bool=True,label_introns:bool=False,scale_y_axis:bool=False) -> None:
 	# Parameters
+	coverage = np.asarray(gene.cov)
 	num_timepoints = len(timepoints)
-	nt = np.arange(len(gene.cov[0]))[::spacing]
-
+	if coverage.ndim != 2 or coverage.shape[0] < num_timepoints:
+		raise ValueError('gene.cov must contain one coverage vector per timepoint')
+	if spacing < 1:
+		raise ValueError('spacing must be a positive integer')
+	nt = np.arange(0,coverage.shape[1],spacing)
+	model_nt = np.arange(coverage.shape[1])
+	# Aggregate each sampling interval rather than selecting one nucleotide.
+	# This preserves sparse coverage that would otherwise be missed completely.
 	data = {}
 	for i in range(num_timepoints):
-		data[i] = gene.cov[i][::spacing]
+		data[i] = np.array([
+			np.nanmean(coverage[i,start:min(start+spacing,coverage.shape[1])])
+			for start in nt
+		])
 
 	# Create separate subplots for each timepoint
 	if gene_label:
 		fig, axs = plt.subplots(num_timepoints+1, 1, sharex=True, figsize=(10, 6))
 	else:
 		fig, axs = plt.subplots(num_timepoints, 1, sharex=True, figsize=(10, 6))
+	axs = np.atleast_1d(axs)
 	# Plot the data for each timepoint as solid bars
 	bar_width = spacing
 
 	# Calculate the common y-axis limits
-	global_min = min(np.min(x[nt]) for x in gene.cov)
-	global_max = max(np.max(x[nt]) for x in gene.cov)
+	finite_data = coverage[:num_timepoints][np.isfinite(coverage[:num_timepoints])]
+	if finite_data.size == 0:
+		raise ValueError('gene.cov contains no finite coverage values')
+	global_min = np.min(finite_data)
+	global_max = np.max(finite_data)
 	for i in range(num_timepoints):
-		axs[i].bar(nt, data[i], width=bar_width, align='center', color='skyblue',antialiased='none')
+		axs[i].bar(nt, data[i], width=bar_width, align='center', color='skyblue',
+			antialiased=False, label='data', zorder=1)
 		axs[i].set_ylabel(str(timepoints[i]))
 		if scale_y_axis: axs[i].set_ylim(global_min, global_max)  # Set the same y-axis limits for all subplots
 
@@ -122,7 +136,10 @@ def combinedPlot(gene:SkaterData,savename:Path,timepoints:np.ndarray|list[float]
 		cg = _color_generator()
 		for k,m in model.items():
 			y = next(cg)
-			axs[i].plot(nt,m[i][nt],label=k,linewidth=0.8,color=y)
+			model_values = np.asarray(m)
+			if model_values.ndim != 2 or model_values.shape != coverage.shape:
+				raise ValueError(f'model {k!r} must have shape {coverage.shape}')
+			axs[i].plot(model_nt,model_values[i],label=k,linewidth=1.0,color=y,zorder=2)
 	if gene_label:
 		# Add genome label
 		introns = [i for i in gene.introns.keys()]
@@ -157,8 +174,8 @@ def combinedPlot(gene:SkaterData,savename:Path,timepoints:np.ndarray|list[float]
 	# Add x-axis label to the last subplot
 	axs[-1].set_xlabel("Distance from TSS")
 
-	# Add legend
-	#if config['model']: plt.legend() NOTE: TEST UNCOMMENTING THIS
+	if model:
+		axs[0].legend()
 
 	# Adjust layout
 	plt.tight_layout()
@@ -168,7 +185,9 @@ def combinedPlot(gene:SkaterData,savename:Path,timepoints:np.ndarray|list[float]
 	plt.savefig(savename,dpi=400)
 	plt.close()
 
-def junctionalPlot(gene:SkaterData,savename:Path,timepoints:np.ndarray|list[float],model:dict[str,dict[tuple[int,int],tuple[np.ndarray,list[np.ndarray]]]]={},n_rows:int=3):
+def junctionalPlot(gene:SkaterData,savename:Path,timepoints:np.ndarray|list[float],model:dict[str,dict[tuple[int,int],tuple[np.ndarray,list[np.ndarray]]]]={},n_rows:int=3,junction_bin_size:int=10):
+	if junction_bin_size < 1:
+		raise ValueError('junction_bin_size must be a positive integer')
 	introns = [i for i in gene.introns.keys()]
 	introns.sort(key=lambda x: (x[1], x[0]))
 	num_plots = len(timepoints)
@@ -183,6 +202,9 @@ def junctionalPlot(gene:SkaterData,savename:Path,timepoints:np.ndarray|list[floa
 	
 		local_savename = savename.parent / f'{savename.stem}_{n_plot}{savename.suffix}'
 		fig, axes = plt.subplots(nrows=num_rows, ncols=num_cols, figsize=(fig_width, fig_height))
+		axes = np.asarray(axes)
+		if axes.ndim == 1:
+			axes = axes.reshape(num_rows, num_cols)
 
 		for t in range(len(timepoints)):
 			# Get plot number
@@ -205,6 +227,17 @@ def junctionalPlot(gene:SkaterData,savename:Path,timepoints:np.ndarray|list[floa
 			
 			# Create plots
 			ax.scatter(grouped_pos,spliced/counts,counts**0.5)
+
+			# Average junction values in fixed-width nucleotide bins and draw
+			# the binned averages as a line over the individual observations.
+			bin_start = (pos // junction_bin_size) * junction_bin_size
+			grouped_bins = np.unique(bin_start)
+			bin_average = np.array([
+				np.mean(status[bin_start == b]) for b in grouped_bins
+			])
+			ax.plot(grouped_bins + junction_bin_size / 2, bin_average,
+				color='black', linewidth=1.2, label=f'{junction_bin_size}-nt average')
+
 			ax.set_title(f'Intron ({i[0]},{i[1]}) at {timepoints[t]} min')
 			ax.set_xlabel('Distance from TSS')
 			ax.set_ylabel('Fractional Splicing Status')
@@ -214,6 +247,8 @@ def junctionalPlot(gene:SkaterData,savename:Path,timepoints:np.ndarray|list[floa
 				p = x[i][0]
 				s = x[i][1][t]
 				ax.plot(p,s,label=m)
+			if model:
+				ax.legend()
 
 		# Remove any empty subplots
 		for j in range(num_plots, num_rows * num_cols):
@@ -248,6 +283,7 @@ def evolutionPlot(param:ParameterEvolution,path:Path,name:str) -> None:
 	for i in range(n_v):
 		if i % 4 == 0:
 			if counter >= 0:
+				plt.yscale('log')
 				plt.legend()
 				plt.savefig(path / f'{name}_lambda_{counter}.png',dpi=100)
 				plt.close()

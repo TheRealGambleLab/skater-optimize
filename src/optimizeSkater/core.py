@@ -81,6 +81,8 @@ class RssProperties:
 	likelihood: bool # Use likelihood instead of RSS
 	alpha:float=0.31 # Drosophila exon/intron ratio
 	nt_step:int=1 # nucleotide bin size for tau calculations
+	coverage_background:float=1e-12 # numerical floor for the coverage likelihood
+	junction_error:float=0.01 # probability of observing the incorrect splice status
 	fixed:float = field(init=False) # Fixed component of likelihood
 
 	def __post_init__(self) -> None:
@@ -125,7 +127,6 @@ def calc_score(parameters:np.ndarray,props:RssProperties) -> float:
 	# Calcluate scores
 	score = 0.0
 	score += props.fixed
-	epsilon = np.nextafter(np.float64(0),1)
 	for x in props.events:
 		# Calculate fixed properties
 		vi = x.f_vi(parameters[x.v])
@@ -142,9 +143,11 @@ def calc_score(parameters:np.ndarray,props:RssProperties) -> float:
 
 			# Calculate coverage for each timepoint
 			for i,t in enumerate(props.timepoints):
-				p = y.f_cov(nts,tau,y.crit,parameters[0],parameters[1],parameters[2],parameters[y.v],delta,vi,dr,mature[i],t) / props.beta[i]
+				p = y.f_cov(nts,tau,y.crit,parameters[0],parameters[1],parameters[2],parameters[y.v],delta,vi,dr,mature[i],t)
 				if props.likelihood:
-					p[p==0] = epsilon
+					p = np.maximum(p,0) + props.coverage_background
+				p = p / props.beta[i]
+				if props.likelihood:
 					score -= np.sum(props.cov[i,nts]* np.log(p) - p)*props.weights[i]*y.weight
 				else:
 					score += np.sum((p-props.cov[i,nts])**2)*props.weights[i]*y.weight 
@@ -154,10 +157,11 @@ def calc_score(parameters:np.ndarray,props:RssProperties) -> float:
 			timepoint_idx = np.searchsorted(props.timepoints, y.timepoint) 
 			p = y.f_jct(y.pos,tau,y.crit,parameters[0],parameters[1],parameters[2],parameters[y.v],delta,vi,dr,mature[timepoint_idx],y.timepoint,y.spliceout_distance)
 			if props.likelihood:
-				# Binomial distribution: prob = (p ** x) * (1 - p) ** (1 - x)
-				prob = (p**y.status)*((1-p)**(1-y.status))
-				prob[prob==0] = epsilon
-				score -= np.sum(np.log(prob))*y.weight
+				# Allow a small observation/classification error so a mechanistic
+				# probability of zero or one does not make one read dominate the fit.
+				p = np.clip(p,0.0,1.0)
+				p_observed = props.junction_error + (1.0-2.0*props.junction_error)*p
+				score -= np.sum(y.status*np.log(p_observed) + (1-y.status)*np.log1p(-p_observed))*y.weight
 			else:
 				score += np.sum((p - y.status)**2)*y.weight
 	return score
@@ -189,8 +193,9 @@ def model_cov(parameters:np.ndarray,props:RssProperties) ->np.ndarray:
 
 			# Calculate coverage for each timepoint
 			for i,t in enumerate(props.timepoints):
-				p = y.f_cov(nts,tau,y.crit,parameters[0],parameters[1],parameters[2],parameters[y.v],delta,vi,dr,mature[i],t) / props.beta[i]
-				cov[i][nts] = p
+				p = y.f_cov(nts,tau,y.crit,parameters[0],parameters[1],parameters[2],parameters[y.v],delta,vi,dr,mature[i],t) 
+				if props.likelihood: p = np.maximum(p,0) + props.coverage_background
+				cov[i][nts] = p / props.beta[i]
 
 	return cov
 
