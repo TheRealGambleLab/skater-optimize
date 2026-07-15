@@ -16,7 +16,7 @@ from .core import Intervals, Junctions, Event, RssProperties
 def get_constitutive_introns(grouped_introns:dict[tuple[int,int],list[tuple[int,int,int]]]) -> set[tuple[int,int]]:
 	return {(start,stop) for (start,stop),introns in grouped_introns.items() if len(introns) == 1 and (introns[0][0],introns[0][1]) == (start,stop)}
 
-def getEmpirics(gene:SkaterData,timepoints:np.ndarray,introns:list[tuple[int,int]]) -> np.ndarray:
+def getEmpirics(gene:SkaterData,timepoints:np.ndarray,introns:list[tuple[int,int]],offset:float) -> np.ndarray:
 	# Allocate array for empirics
 	empirics = np.full(4+len(introns)+len(gene.cps)+len(timepoints),np.nan,dtype=float)
 
@@ -59,6 +59,7 @@ def getEmpirics(gene:SkaterData,timepoints:np.ndarray,introns:list[tuple[int,int
 	empirics[2] = float(np.sum(gene.cov[-1,constitutive_nascent]))/np.sum(constitutive_nascent)
 
 	# Contamination: total constitutive exonic coverage in 0 timepoint.
+	empirics[-2] = offset
 	empirics[-1] = float(np.sum(gene.cov[0,constitutive_exonic]))/np.sum(constitutive_exonic)
 
 	return empirics
@@ -433,6 +434,6 @@ def initialize(config:dict,gene_path:Path,bound:Bounds=Bounds()) -> tuple[Optimi
 		tes.sort(reverse=True)
 		introns = [(gene.tss-x[1],gene.tss-x[0]) for x in temp_introns]
 	downstream = len(gene.cov[0]) - max(gene.cps)
-	empirics = getEmpirics(gene,time,temp_introns)
+	empirics = getEmpirics(gene,time,temp_introns,offset)
 	gene_prop = OptimizerSolution(gene.gene,gene.chrom,gene.strand,tss,tes,downstream,introns,-1,0,np.nan,'',np.array([]),empirics)
 	return gene_prop,bounds,zeroCheck,rss_prop
